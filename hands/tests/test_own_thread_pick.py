@@ -139,6 +139,25 @@ class OwnThreadPickTest(unittest.TestCase):
             self.assertEqual(out["budget_left"], 0)
             self.assertEqual(out["skip"][0]["why"], "day_cap")
 
+    def test_negative_answered_today_answers_nothing(self):
+        replies = [reply("r1", "What is the best way to build tiny agents?")]
+        proc = self.run_tool(payload(replies, answered_today=-5))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["answer"], [])
+        self.assertEqual(out["budget_left"], 0)
+        self.assertEqual(out["skip"][0]["why"], "day_cap")
+
+    def test_non_finite_answered_today_answers_nothing(self):
+        replies = [reply("r1", "What is the best way to build tiny agents?")]
+        for value in (float("inf"), float("nan")):
+            proc = self.run_tool(payload(replies, answered_today=value))
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            out = json.loads(proc.stdout)
+            self.assertEqual(out["answer"], [])
+            self.assertEqual(out["budget_left"], 0)
+            self.assertEqual(out["skip"][0]["why"], "day_cap")
+
     def test_empty_replies_prints_an_empty_answer_and_exits_zero(self):
         proc = self.run_tool(payload([]))
         self.assertEqual(proc.returncode, 0, proc.stderr)

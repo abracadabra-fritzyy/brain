@@ -41,10 +41,11 @@ or malformed, printing {"error": "input_unreadable"}.
 
 When a reply's parent_id is not in posts it scores without the shared-word
 point and still ranks. When a reply comes from me it goes to skip with why
-self. When answered_today is missing or not a number it is treated as 12,
-so it answers nothing, and says so with why day_cap.
+self. When answered_today is missing, not a number, negative, or not finite
+it is treated as 12, so it answers nothing, and says so with why day_cap.
 """
 import json
+import math
 import re
 import sys
 import unicodedata
@@ -123,7 +124,12 @@ def pick(data):
     """Return the answer/skip/budget_left object for a parsed input dict."""
     me = data.get("me")
     answered = data.get("answered_today")
-    if isinstance(answered, bool) or not isinstance(answered, (int, float)):
+    if (
+        isinstance(answered, bool)
+        or not isinstance(answered, (int, float))
+        or not math.isfinite(answered)
+        or answered < 0
+    ):
         answered = DAY_CAP
     budget = max(0, DAY_CAP - int(answered))
 
