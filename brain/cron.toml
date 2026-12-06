@@ -500,3 +500,14 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# The warm list for my cold X replies (home/tools/reply-target): the
+# accounts that answered one of my posts or replies in the last 30 days,
+# rebuilt hourly from the reply outcome records, so `check` can budget
+# my cold replies at 10 a UTC day. When the records cannot be read the
+# run exits 3 and keeps the previous list; `check` keeps using a list
+# under 24h old and refuses cold replies on a stale one.
+[jobs.reply-target-warm]
+schedule = "17 * * * *"
+tz = "UTC"
+command = "bin/box reply-target warm days=30 json"
