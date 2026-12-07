@@ -21,8 +21,13 @@ content list (teeny_hands.guard.judge.RULES) is the only content rule.
 
 from __future__ import annotations
 
+import json
+import os
 import random
+import sqlite3
+import subprocess
 import sys
+from pathlib import Path
 from typing import Any, Mapping
 
 from .. import hand, tags
@@ -369,6 +374,91 @@ def thread(body: Any, x: XApi | None = None) -> Json:
     return {"id": ids[0], "kind": "thread", "sent": len(ids), "ids": ids, "posts": texts}
 
 
+def _reply_target_tool() -> Path:
+    """home/tools/reply-target/run.py, beside this hand's checkout."""
+    return Path(__file__).resolve().parents[4] / "home" / "tools" / "reply-target" / "run.py"
+
+
+def _root_author(conn: sqlite3.Connection, target: Mapping[str, Any]) -> str:
+    """The author of the thread's root post, for the reply-target check.
+
+    The conversation's root, from the mentions ledger when it is there;
+    the post being answered when it is the root; otherwise its author.
+    The check only uses it for the own-thread rule, and a reply this gate
+    sees is already cold by the ledger's say, so an unknown root reads as
+    its author rather than being guessed.
+    """
+    post_id = str(target.get("id") or "")
+    root_id = str(target.get("conversationId") or post_id)
+    if root_id and root_id != post_id:
+        try:
+            row = conn.execute(
+                "SELECT author_id FROM x_mentions WHERE id = ?", (root_id,)).fetchone()
+        except sqlite3.Error:
+            row = None
+        if row and row[0]:
+            return str(row[0])
+    return str(target.get("authorId") or "")
+
+
+def _check_reply_target(conn: sqlite3.Connection, target: Mapping[str, Any],
+                        account: Mapping[str, Any], *, commit: bool) -> None:
+    """The reply-target budget (#984) on a cold reply, before it goes out.
+
+    Runs home/tools/reply-target/run.py check with the target's author and
+    the thread root's author, --me from the account this hand already
+    identified, and --commit when the reply will really go out (a dry run
+    only probes, and spends nothing). A refusal is a rule: budget-spent or
+    a stale warm list says the reply does not go out. A check that cannot
+    run at all is refused too: a cold reply must never slip past a gate
+    that failed. The spend is recorded before X is called, so a reply X
+    then refuses still spends one slot — the safe direction for a budget.
+    """
+    tool = _reply_target_tool()
+    work = hand.state_dir() / "home" / "work"
+    env = dict(os.environ)
+    env["REPLY_TARGET_WARM_FILE"] = str(work / "reply-target-warm.json")
+    env["REPLY_TARGET_SPEND_FILE"] = str(work / "reply-target-spend.json")
+    env.pop("REPLY_TARGET_ME", None)
+    argv = [sys.executable, "-I", str(tool), "check",
+            "--author", str(target.get("authorId") or ""),
+            "--root-author", _root_author(conn, target),
+            "--me", str(account.get("id") or ""), "--json"]
+    if commit:
+        argv.append("--commit")
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True,
+                              timeout=60, env=env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise hand.Refused(
+            "the cold-reply budget could not be checked "
+            f"({type(exc).__name__}); nothing was published",
+            rule="reply_target",
+        ) from None
+    try:
+        answer = json.loads(proc.stdout)
+    except ValueError:
+        raise hand.Refused(
+            "the cold-reply budget did not answer in JSON; "
+            "nothing was published",
+            rule="reply_target",
+        ) from None
+    if proc.returncode == 0 and answer.get("ok"):
+        return
+    if proc.returncode == 2:
+        raise hand.HandError(
+            "the cold-reply budget was called wrong: "
+            f"{answer.get('error')}")
+    reason = str(answer.get("reason") or "refused")
+    raise hand.Refused(
+        f"the cold-reply budget refuses this reply ({reason}); "
+        "nothing was published",
+        rule="reply_target", budget_reason=reason,
+        cold_used=answer.get("cold_used"),
+        cold_budget=answer.get("cold_budget"),
+    )
+
+
 def _in_doubt(error: XError) -> bool:
     """Whether a failed post may still have gone out. A 4xx is X saying no;
     a 5xx, no answer, or a 2xx without an id leaves it unknown."""
@@ -437,6 +527,8 @@ def reply(to: str, body: Any, x: XApi | None = None, *, approved: bool = False) 
         rules.check_pacing(conn)
         rules.check_reply_cap(conn, cold=cold)
         rules.check_link_budget(conn, text)
+        if cold:
+            _check_reply_target(conn, target, account, commit=live)
         if not live:
             return _dry(text, "reply", in_reply_to=to)
         if gif_id:

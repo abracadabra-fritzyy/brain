@@ -31,12 +31,21 @@ against the budget.
 
 The tool has two subcommands. `warm` rebuilds the warm list from the
 outcome records and writes it to `state/home/work/reply-target-warm.json`;
-a cron job runs it hourly. `check` answers whether one reply may go
-out: it allows own-thread replies and warm authors, and allows a cold
-reply while the day's cold spend is under the cold budget — 10 a UTC
-day by default — recording the spend when `--commit` is passed. When
-the warm list is missing, corrupt or over 24h old, `check` still allows
-own-thread replies and refuses every cold or warm reply until the next
-rebuild succeeds. The spend lives in
+`check` answers whether one reply may go out: it allows own-thread replies
+and warm authors, and allows a cold reply while the day's cold spend is
+under the cold budget — 10 a UTC day by default — recording the spend when
+`--commit` is passed. When the warm list is missing, corrupt or over 24h
+old, `check` still allows own-thread replies and refuses every cold or
+warm reply until the next rebuild succeeds. The spend lives in
 `state/home/work/reply-target-spend.json`, one count per UTC day, days
 older than 14 pruned.
+
+No prompt line calls `check`: the speaking agents that carry CONTEXT.md
+have no tools, so `hands/x reply` calls it before a cold reply goes out,
+with my id from the account it already identified — that is where the
+budget is enforced. The hourly rebuild is held for now: the box jail
+cannot read the outcome records in `state/hands.db`, so there is no
+`reply-target-warm` job in `brain/cron.toml` until the operator gives
+the tool a read route (a broker lookup, or an unboxed export into
+`state/home/work/`). Until then the list is rebuilt by hand with
+`warm --source <hands.db>`.

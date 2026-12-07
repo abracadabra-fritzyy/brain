@@ -29,10 +29,12 @@ Issue #984. Two subcommands:
         stale-list", "cold_used": N, "cold_budget": N, "day": "YYYY-MM-DD"}.
 
         Exit codes: 0 allowed; 1 skip this reply; 2 bad arguments (usage on
-        stderr, nothing spent); 3 the warm list is missing, corrupt or over
-        24h old (cold and warm replies are refused; own-thread replies are
-        still allowed), or the counter could not be written (a cold reply
-        is never allowed when its spend could not be recorded).
+        stderr, nothing spent), including when my X id cannot be
+        determined from --me, REPLY_TARGET_ME, warm.json or whoami; 3 the
+        warm list is missing, corrupt or over 24h old (cold and warm
+        replies are refused; own-thread replies are still allowed), or
+        the counter could not be written (a cold reply is never allowed
+        when its spend could not be recorded).
 
         The spend lives in state/home/work/reply-target-spend.json: cold
         replies committed per UTC day, reset at the day boundary, days older
@@ -42,15 +44,27 @@ Issue #984. Two subcommands:
 
 "Me" (my own X id, for the own-thread rule) comes from --me, from
 REPLY_TARGET_ME, from the "me" in warm.json, or from `hands/x whoami`
-(best effort: it needs the X key, so it fails quietly in the box).
+(best effort: it needs the X key, so it fails quietly in the box). When
+none of those resolves it, `check` exits 2 instead of deciding the
+own-thread rule wrong: an own-thread reply must never be refused as
+stale-list only because my id is unknown.
 REPLY_TARGET_WARM_FILE and REPLY_TARGET_SPEND_FILE override the state
 files (tests). The tool is stdlib only and runs with `python3 -I`.
 
+`hands/x reply` calls `check` before a cold reply goes out (see
+hands/lib/teeny_hands/x/publish.py), with --me from the account it
+already identified, so the budget is enforced where replies are sent
+rather than by a prompt line no agent can act on.
+
 Two honest limits, see the PR body: the box jail cannot read
-state/hands.db, so the hourly boxed `warm` exits 3 until the operator
-gives the tool a read route; `check` then keeps using the last list
-while it is under 24h old, exactly as the issue specifies. And the cron
-line is `bin/box reply-target warm days=30 json`: cron policy only runs
+state/hands.db, so there is no hourly boxed `warm` in brain/cron.toml
+yet — the job is held until the operator gives the tool a read route
+(a broker lookup, or an unboxed export into state/home/work/). Until
+then the list is rebuilt by hand (`warm --source <hands.db>`), and
+`check` keeps refusing cold and warm replies on a stale list, exactly
+as the issue specifies, while own-thread replies are still allowed.
+The cron line, when the read route exists, is
+`bin/box reply-target warm days=30 json`: cron policy only runs
 scripts under bin/, so the issue's literal `home/tools/...` command
 cannot be a cron job as written, and a box argument cannot start with
 a dash, so the flags take their word form (`days=30`, `json`).
@@ -166,8 +180,14 @@ def _epoch(value) -> float | None:
     return None
 
 
-def _parse_args(argv: list[str], flags: set[str]) -> dict[str, str | bool]:
-    """--flag value, --flag=value, and the box's plain-word forms (flag=value, flag)."""
+def _parse_args(argv: list[str], flags: set[str], values: set[str]) -> dict[str, str | bool]:
+    """--flag value, --flag=value, and the box's plain-word forms (flag=value, flag).
+
+    A name outside the known set for this subcommand is a usage error, and
+    a boolean flag never takes a value: a typo like --cold-budjet, or
+    --commit=false, fails loudly instead of spending against the default
+    budget.
+    """
     out: dict[str, str | bool] = {}
     i = 0
     while i < len(argv):
@@ -175,16 +195,25 @@ def _parse_args(argv: list[str], flags: set[str]) -> dict[str, str | bool]:
         if arg.startswith("--"):
             name, _, value = arg[2:].partition("=")
             if name in flags:
+                if value:
+                    raise UsageError(f"--{name} takes no value")
                 out[name] = True
-            elif value:
-                out[name] = value
-            elif i + 1 < len(argv):
-                out[name] = argv[i + 1]
-                i += 1
+            elif name in values:
+                if value:
+                    out[name] = value
+                elif i + 1 < len(argv):
+                    out[name] = argv[i + 1]
+                    i += 1
+                else:
+                    raise UsageError(f"--{name} needs a value")
             else:
-                raise UsageError(f"--{name} needs a value")
+                raise UsageError(f"unknown argument --{name}")
         elif "=" in arg:
             name, _, value = arg.partition("=")
+            if name in flags:
+                raise UsageError(f"{name} takes no value")
+            if name not in values:
+                raise UsageError(f"unknown argument {arg!r}")
             out[name] = value
         elif arg in flags:
             out[arg] = True
@@ -432,7 +461,7 @@ def resolve_me(args: dict, warm_me: str | None) -> str | None:
 
 
 def cmd_warm(argv: list[str]) -> int:
-    args = _parse_args(argv, {"json"})
+    args = _parse_args(argv, {"json"}, {"days", "source"})
     days = _int_arg(args, "days", DEFAULT_DAYS, 1, 365)
     source = args.get("source")
     if isinstance(source, bool):
@@ -466,7 +495,8 @@ def _answer(ok: bool, reason: str, used: int, budget: int, day: str,
 
 
 def cmd_check(argv: list[str]) -> int:
-    args = _parse_args(argv, {"json", "commit"})
+    args = _parse_args(argv, {"json", "commit"},
+                       {"author", "root-author", "cold-budget", "me"})
     author = _id_arg(args, "author")
     root_author = _id_arg(args, "root-author")
     budget = _int_arg(args, "cold-budget", DEFAULT_COLD_BUDGET, 0, 1000)
@@ -475,6 +505,13 @@ def cmd_check(argv: list[str]) -> int:
     day = _today()
     warm, warm_me = load_warm_list(warm_path(), now)
     me = resolve_me(args, warm_me)
+    if me is None:
+        # Without my own id the own-thread rule cannot be decided: a reply
+        # in my own thread would be refused as stale-list when the list is
+        # missing, though the issue says it is always allowed. Refuse to
+        # decide instead of deciding wrong.
+        raise UsageError("cannot tell my X id: pass --me <id> "
+                         "(or set REPLY_TARGET_ME)")
     used = load_spend(spend_path()).get(day, 0)
     if me is not None and root_author == me:
         print(json.dumps(_answer(True, "own-thread", used, budget, day)))

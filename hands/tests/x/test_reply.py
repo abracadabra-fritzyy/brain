@@ -7,6 +7,7 @@ reply cases of crates/teeny-agent/src/tools/post_tests.rs."""
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import io
 import json
 import sqlite3
@@ -41,6 +42,30 @@ class Replying(Scratch):
         patcher = mock.patch.object(publish, "check_outbound", self.guard)
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.seed_reply_target()
+
+    def seed_reply_target(self, warm=(), built_at=None):
+        """A fresh warm list in the scratch state, as hands/x reply's gate reads it.
+
+        The tool runs on real time, not the hand's pinned clock, so built_at
+        defaults to now. Returns the work dir.
+        """
+        work = self.root / "state" / "home" / "work"
+        work.mkdir(parents=True, exist_ok=True)
+        at = built_at if built_at is not None else dt.datetime.now(dt.timezone.utc)
+        (work / "reply-target-warm.json").write_text(json.dumps(
+            {"built_at": at.strftime("%Y-%m-%dT%H:%M:%SZ"), "days": 30,
+             "warm": list(warm), "source_rows": 0, "me": "1000"}))
+        return work
+
+    def reply_target_spend(self):
+        path = self.root / "state" / "home" / "work" / "reply-target-spend.json"
+        return json.loads(path.read_text())["days"] if path.is_file() else {}
+
+    def write_reply_target_spend(self, days):
+        work = self.root / "state" / "home" / "work"
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "reply-target-spend.json").write_text(json.dumps({"days": days}))
 
     def posted(self) -> list[dict]:
         return [s.json() for s in self.x.requests("POST", "/2/tweets")]
@@ -309,6 +334,101 @@ class ColdReplyReserveTest(Replying):
         self.assertEqual((posting_rules.reply_cap(), posting_rules.reply_reserve()), (50, 20))
         self.configure(X_REPLIES_MAX_PER_DAY="4", X_REPLY_RESERVE="99")
         self.assertEqual(posting_rules.reply_reserve(), 4)
+
+
+class ReplyTargetGateTest(Replying):
+    """#984: hands/x reply calls the reply-target check on a cold reply.
+
+    The gate runs with the other caps, under the replying lock: a cold
+    reply goes out only while the day's cold budget allows it, and the
+    spend is recorded before X is called. A reply that is not cold skips
+    the gate entirely, so a missing warm list never blocks my own threads.
+    """
+
+    settings = {"REPLY_MIN_INTERVAL_MS": "0", "REPLY_MAX_INTERVAL_MS": "0"}
+
+    def cold(self, post_id: str, author_id: str = "42", username: str = "someone") -> None:
+        self.x.route("GET", f"/2/tweets/{post_id}", {
+            "data": {"id": post_id, "text": "@tinyterminal_ what do you think?", "author_id": author_id,
+                     "conversation_id": "900", "referenced_tweets": [{"type": "replied_to", "id": "900"}]},
+            "includes": {"users": [{"id": author_id, "username": username}]},
+        })
+
+    def today(self) -> str:
+        return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+
+    def test_a_cold_reply_is_allowed_and_spends_one_slot(self):
+        self.cold("30")
+        self.assertEqual(publish.reply("30", {"text": "a cold answer"})["id"], "99")
+        self.assertEqual(len(self.posted()), 1)
+        self.assertEqual(self.reply_target_spend(), {self.today(): 1})
+
+    def test_a_cold_reply_is_refused_when_the_warm_list_is_missing(self):
+        (self.root / "state" / "home" / "work" / "reply-target-warm.json").unlink()
+        self.cold("30")
+        with self.assertRaises(hand.Refused) as caught:
+            publish.reply("30", {"text": "a cold answer"})
+        detail = caught.exception.detail
+        self.assertEqual(detail["rule"], "reply_target")
+        self.assertEqual(detail["budget_reason"], "stale-list")
+        self.assertEqual(self.posted(), [])
+        self.assertEqual(self.reply_target_spend(), {})
+
+    def test_a_cold_reply_is_refused_when_the_warm_list_is_stale(self):
+        self.seed_reply_target(built_at=dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=25))
+        self.cold("30")
+        with self.assertRaises(hand.Refused) as caught:
+            publish.reply("30", {"text": "a cold answer"})
+        self.assertEqual(caught.exception.detail["budget_reason"], "stale-list")
+        self.assertEqual(self.posted(), [])
+
+    def test_the_eleventh_cold_reply_is_refused(self):
+        self.write_reply_target_spend({self.today(): 10})
+        self.cold("30")
+        with self.assertRaises(hand.Refused) as caught:
+            publish.reply("30", {"text": "one too many"})
+        detail = caught.exception.detail
+        self.assertEqual(detail["rule"], "reply_target")
+        self.assertEqual(detail["budget_reason"], "budget-spent")
+        self.assertEqual(detail["cold_used"], 10)
+        self.assertEqual(self.posted(), [])
+        self.assertEqual(self.reply_target_spend(), {self.today(): 10})
+
+    def test_a_warm_author_is_allowed_and_spends_nothing(self):
+        self.seed_reply_target(warm=["42"])
+        self.cold("30")
+        self.assertEqual(publish.reply("30", {"text": "good to see you again"})["id"], "99")
+        self.assertEqual(len(self.posted()), 1)
+        self.assertEqual(self.reply_target_spend(), {})
+
+    def test_a_reply_in_my_own_thread_skips_the_gate(self):
+        # No warm list at all: a reply in my own thread still goes out,
+        # because the gate only runs on cold replies.
+        (self.root / "state" / "home" / "work" / "reply-target-warm.json").unlink()
+        self.cold("32")
+        conn = hand.db()
+        conn.executescript(posting_rules.SCHEMA)
+        posting_rules.record_post(conn, "900", "post", "my original", created_at=T0 - HOUR)
+        conn.commit()
+        self.assertEqual(publish.reply("32", {"text": "continuing our thread"})["id"], "99")
+        self.assertEqual(len(self.posted()), 1)
+
+    def test_a_dry_run_probes_the_budget_without_spending(self):
+        self.configure(DRY_RUN="1")
+        self.cold("30")
+        result = publish.reply("30", {"text": "a cold answer"})
+        self.assertTrue(result["dry_run"])
+        self.assertEqual(self.x.writes(), [])
+        self.assertEqual(self.reply_target_spend(), {})
+
+    def test_a_dry_run_still_refuses_when_the_budget_is_spent(self):
+        self.configure(DRY_RUN="1")
+        self.write_reply_target_spend({self.today(): 10})
+        self.cold("30")
+        with self.assertRaises(hand.Refused) as caught:
+            publish.reply("30", {"text": "one too many"})
+        self.assertEqual(caught.exception.detail["budget_reason"], "budget-spent")
+        self.assertEqual(self.x.writes(), [])
 
 
 class DryRunReplyTest(Replying):

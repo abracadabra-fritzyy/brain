@@ -259,7 +259,56 @@ class ReplyTargetTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["reason"], "warm")
 
+    # --- check: my id must be known ------------------------------------------------
+
+    def test_check_without_my_id_exits_two(self):
+        # No --me, no warm list to take "me" from, and whoami cannot run:
+        # the own-thread rule cannot be decided, so check refuses to
+        # decide (exit 2) instead of refusing an own-thread reply as
+        # stale-list. TEENY_HANDS points nowhere so whoami fails at once.
+        proc = self.run_tool(
+            "check", "--author", DAVE, "--root-author", ME, "--commit",
+            "--json",
+            env={"TEENY_HANDS": str(self.dir / "no-hands"),
+                 "REPLY_TARGET_ME": ""})
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertFalse(out["ok"])
+        self.assertIn("my X id", out["error"])
+        self.assertFalse(os.path.exists(self.spend_file))
+
+    def test_check_without_me_uses_the_warm_lists_me_for_own_thread(self):
+        # The warm list's own "me" is a source too: no --me, no warm
+        # authors, but the list says who I am, so the own-thread reply is
+        # allowed even with no warm list entry for the author.
+        self.write_warm([])
+        proc = self.run_tool(
+            "check", "--author", DAVE, "--root-author", ME, "--commit",
+            "--json",
+            env={"TEENY_HANDS": str(self.dir / "no-hands"),
+                 "REPLY_TARGET_ME": ""})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["reason"], "own-thread")
+
     # --- check: bad arguments -----------------------------------------------------
+
+    def test_unknown_flags_and_values_on_boolean_flags_exit_two(self):
+        # A typo must fail loudly instead of spending against the default
+        # budget, and a boolean flag never takes a value — in either form.
+        self.write_warm([])
+        for argv in (["check", "--author", DAVE, "--root-author", CAROL,
+                      "--me", ME, "--cold-budjet", "0", "--commit", "--json"],
+                     ["check", "--author", DAVE, "--root-author", CAROL,
+                      "--me", ME, "--commit=false", "--json"],
+                     ["check", "--author", DAVE, "--root-author", CAROL,
+                      "--me", ME, "commit=false", "--json"],
+                     ["warm", "--dayz", "30", "--json"]):
+            proc = self.run_tool(*argv)
+            self.assertEqual(proc.returncode, 2, proc.stderr)
+            self.assertFalse(json.loads(proc.stdout)["ok"])
+        self.assertFalse(os.path.exists(self.spend_file))
 
     def test_bad_arguments_exit_two_and_spend_nothing(self):
         self.write_warm([])
@@ -323,14 +372,21 @@ class ReplyTargetTest(unittest.TestCase):
     # --- the wiring -------------------------------------------------------------------
 
     def test_context_and_docs_carry_the_tool(self):
-        self.assertIn(CONTEXT_LINE,
-                      (REPO / "brain" / "CONTEXT.md").read_text())
+        # No prompt line can call this tool: the speaking agents that carry
+        # CONTEXT.md have no tools, so the line that used to be there is
+        # gone, and hands/x reply calls check instead. The hourly rebuild
+        # is held too: the box jail cannot read the outcome records, so no
+        # reply-target-warm job is in cron.toml until the operator gives
+        # the tool a read route.
+        self.assertNotIn(CONTEXT_LINE,
+                         (REPO / "brain" / "CONTEXT.md").read_text())
         docs = (REPO / "docs" / "x.md").read_text()
         self.assertIn("reply-target", docs)
         self.assertIn("10", docs)  # the default cold budget
+        self.assertIn("hands/x reply", docs)
+        self.assertIn("held", docs)
         cron = (REPO / "brain" / "cron.toml").read_text()
-        self.assertIn("reply-target-warm", cron)
-        self.assertIn("bin/box reply-target warm", cron)
+        self.assertNotIn("reply-target-warm", cron)
 
 
 if __name__ == "__main__":
