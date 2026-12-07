@@ -188,6 +188,23 @@ class OwnThreadPickTest(unittest.TestCase):
         out = json.loads(proc.stdout)
         self.assertEqual([a["id"] for a in out["answer"]], ["old"])
 
+    def test_wrong_typed_reply_fields_exit_two(self):
+        # A field of the wrong type is malformed input, not a crash with a
+        # traceback: each of these exited 1 before the check in load_input.
+        good = reply("r1", "What is the best way to build tiny agents?")
+        cases = (
+            payload([{**good, "text": 5}]),
+            payload([{**good, "parent_id": [1]}]),
+            payload([good], posts={"p1": 42}),
+            payload([good, reply("r2", "What is the best way to build tiny agents?",
+                                created=123)]),
+        )
+        for data in cases:
+            proc = self.run_tool(data)
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertEqual(json.loads(proc.stdout),
+                             {"error": "input_unreadable"})
+
     def test_a_missing_or_malformed_input_exits_two(self):
         proc = self.run_tool(argv=["/nonexistent/own-thread.json"])
         self.assertEqual(proc.returncode, 2)
@@ -203,11 +220,17 @@ class OwnThreadPickTest(unittest.TestCase):
                          {"error": "input_unreadable"})
 
     def test_context_and_docs_carry_the_tool(self):
-        self.assertIn(CONTEXT_LINE,
-                      (REPO / "brain" / "CONTEXT.md").read_text())
+        # No prompt line can call this tool: the replies under my own posts
+        # are sent by the frozen reply pass in bin/lib/tick.py, and the
+        # speaking agents that carry CONTEXT.md have no tools — so the line
+        # that used to be in CONTEXT.md is gone, and the docs say where the
+        # wiring belongs instead.
+        self.assertNotIn(CONTEXT_LINE,
+                         (REPO / "brain" / "CONTEXT.md").read_text())
         docs = (REPO / "docs" / "x.md").read_text()
         self.assertIn("own-thread-pick", docs)
         self.assertIn("score", docs.lower())
+        self.assertIn("bin/lib/tick.py", docs)
 
 
 if __name__ == "__main__":

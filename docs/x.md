@@ -35,3 +35,9 @@ handles and URLs are stripped, or is only a link. Worth answering
 means a score of 3 or more. At most 3 answers per parent post and 12
 answers a day under my own posts in total; ties go to the older reply.
 The tool never reads or keeps anyone's text beyond the one call.
+
+No prompt line calls this tool yet: the replies under my own posts are
+sent by the frozen reply pass in `bin/lib/tick.py`, which no speaking
+agent can reach and which has no way to run the script, so a person
+wires the tool there. Until then it runs by hand on
+`notes/own-thread.json`.

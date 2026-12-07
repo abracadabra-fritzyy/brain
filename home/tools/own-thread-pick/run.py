@@ -183,9 +183,17 @@ def load_input(path):
     posts = data.get("posts")
     if posts is not None and not isinstance(posts, dict):
         return None
+    if posts is not None and any(
+            value is not None and not isinstance(value, str)
+            for value in posts.values()):
+        return None
     for reply in data["replies"]:
         if not isinstance(reply, dict) or not isinstance(reply.get("id"), str):
             return None
+        for field in ("text", "parent_id", "created_at"):
+            value = reply.get(field)
+            if value is not None and not isinstance(value, str):
+                return None
     return data
 
 
