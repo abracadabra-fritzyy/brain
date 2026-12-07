@@ -11,6 +11,7 @@ import io
 import json
 import sqlite3
 import threading
+import unittest
 from unittest import mock
 
 from .support import HOUR, T0, Guard, Scratch, me
@@ -697,3 +698,22 @@ class EngagedFirstTest(Replying):
             publish.reply("20", {"text": "we did the same with a ledger"}, approved=True)
         self.assertEqual(caught.exception.detail["rule"], "unsolicited")
         self.assertEqual(self.posted(), [])
+
+
+class TagsAccountWindowTest(unittest.TestCase):
+    """The 280-character window is a match on the full text, not a slice:
+    slicing first let a handle cut short by the slice match as a shorter
+    account (CodeRabbit on #1113)."""
+
+    def test_a_handle_cut_short_by_the_window_is_not_a_tag(self):
+        # "x"*265 + " @tinyterminal__fan": the old slice ended at
+        # "@tinyterminal_" and the lookahead at end-of-string let it match
+        # as if the post tagged @tinyterminal_, a different account.
+        self.assertFalse(posting_rules.tags_account("x" * 265 + " @tinyterminal__fan", "tinyterminal_"))
+        self.assertFalse(posting_rules.tags_account("x" * 265 + " @tinyterminal__fan", "tinyterminal__fan"))
+
+    def test_a_tag_ending_exactly_at_280_still_counts(self):
+        self.assertTrue(posting_rules.tags_account("x" * 265 + " @tinyterminal_", "tinyterminal_"))
+
+    def test_a_tag_straddling_the_window_does_not_count(self):
+        self.assertFalse(posting_rules.tags_account("x" * 270 + " @tinyterminal_ hi", "tinyterminal_"))

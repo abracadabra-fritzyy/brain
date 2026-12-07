@@ -164,6 +164,11 @@ def posts_from_delivery(delivery: Any, me_id: str) -> list[Json]:
                 ("createdAt", tweet.get("created_at")),
                 ("inReplyToUserId", tweet.get("in_reply_to_user_id_str")),
                 ("inReplyToId", tweet.get("in_reply_to_status_id_str")),
+                # v1.1's quote reference, so a stored copy of a quote says
+                # what it quotes like the v2 shape's `quotedId` does: without
+                # it the mentions queue skipped a quote of an own post for
+                # good while the reply gate would have answered it.
+                ("quotedId", tweet.get("quoted_status_id_str")),
             ):
                 if value is not None:
                     post[key] = str(value)

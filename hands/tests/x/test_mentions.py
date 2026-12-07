@@ -383,3 +383,33 @@ class ReplyableTest(IngestBase):
                          " VALUES (?, 'u', 'ana', 'c', 'nice one', ?, 'offered', 1, 1)", (mention_id, json.dumps(post)))
         self.assertEqual(mentions.skip_unreplyable(), {"skipped": 1})
         self.assertEqual(self.statuses(), {"1": "offered", "2": "offered", "3": "skipped"})
+
+    def test_an_offered_mention_whose_copy_says_nothing_of_its_quote_is_not_skipped(self):
+        from teeny_hands import stimuli
+
+        # A stored copy with no quotedId and no conversation id never went
+        # through the v2 shape that carries referenced_tweets (the webhook's
+        # v1.1 copy, or a twitr read): its missing quotedId is not proof it
+        # quotes nothing, so the reply gate's re-read decides, not this skip.
+        # A copy with a conversation id but no quotedId was asked about its
+        # references and has none, so that one still skips.
+        self.offered("1", "no tag here", None)
+        self.offered("2", "no tag here", "c")
+        for ref in ("1", "2"):
+            stimuli.add("x", "mention", ref, "t", who="ana")
+        self.assertEqual(mentions.skip_unreplyable(), {"skipped": 1})
+        self.assertEqual(self.statuses(), {"1": "offered", "2": "skipped"})
+        self.assertEqual([s["ref"] for s in stimuli.pending()], ["1"])
+
+    def test_a_pending_mention_whose_copy_says_nothing_of_its_quote_stays_pending(self):
+        # The offer path's skip, same rule: the unknown-quote copy is left
+        # pending for the next run instead of skipped for good.
+        conn = mentions._db()
+        for mention_id, conversation in (("1", None), ("2", "c2")):
+            conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                         " VALUES (?, 'u', 'ana', ?, 'no tag here', ?, 'pending', 1, 1)",
+                         (mention_id, conversation, json.dumps({"id": mention_id})))
+        self.x.route("GET", MENTIONS, page())
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 0)
+        self.assertEqual(self.statuses(), {"1": "pending", "2": "skipped"})

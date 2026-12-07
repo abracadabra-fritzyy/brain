@@ -167,12 +167,28 @@ class WebhookTest(Scratch):
         self.assertEqual((stored["text"], stored["authorUsername"]), ("@tinyterminal_ gm", "user7"))
 
 
+    def test_a_v1_1_quote_keeps_its_quoted_post_id(self):
+        # The v1.1 shape never carried quotedId, so a mention quoting one
+        # of the account's posts looked unreplyable and was skipped for
+        # good, while the reply gate would have read the quote again and
+        # answered it. The stored copy must keep the quote.
+        delivery = {"for_user_id": "1000", "tweet_create_events": [
+            {"id_str": "606", "text": "look at this",
+             "user": {"id_str": "9", "screen_name": "user9"},
+             "quoted_status_id_str": "80"}]}
+        self.assertEqual(self.post(delivery)[0], 200)
+        self.assertEqual(self.queued(), {"606": "unscreened"})
+        [row] = hand.db().execute("SELECT post FROM x_mentions").fetchall()
+        self.assertEqual(json.loads(row["post"]).get("quotedId"), "80")
+
 def closed_port() -> int:
     """A loopback port nothing listens on: the core as the xhook container
     sees it (the core runs only in the spine's network namespace)."""
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
 
 
 class ScreenedWhereTheCoreIsTest(Scratch):
@@ -261,3 +277,4 @@ class ScreenedWhereTheCoreIsTest(Scratch):
             webhook.queue_posts(posts, ME)
         self.assertLess(time.monotonic() - started, 5)
         self.assertEqual(self.row("702")["status"], "unscreened")
+

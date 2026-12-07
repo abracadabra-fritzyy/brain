@@ -107,6 +107,26 @@ def _username() -> str:
     return hand.x_handle()
 
 
+def _quote_unknown(post: Any, conversation_id: Any = None) -> bool:
+    """Whether a stored copy says nothing about what the post quotes: no
+    `quotedId`, and no conversation id either. Such a copy never went
+    through the v2 shape (`model.to_posts`, which reads `referenced_tweets`
+    and always carries `conversationId`), so its missing `quotedId` is the
+    webhook v1.1 copy's silence, or a twitr read's — not X saying it quotes
+    nothing. A v2 copy with a conversation id but no `quotedId` was asked
+    about its references and has none, so that quote is known absent, not
+    unknown. The reply gate (`posting_rules.check_engaged_first`) treats the
+    same absence the same way and reads the post again before refusing it."""
+    if isinstance(post, str):
+        try:
+            post = json.loads(post)
+        except ValueError:
+            post = None
+    if not isinstance(post, Mapping):
+        return conversation_id is None
+    return post.get("quotedId") is None and post.get("conversationId", conversation_id) is None
+
+
 def replyable(conn: sqlite3.Connection, text: Any, conversation_id: Any = None, post_id: Any = None, post: Any = None) -> bool:
     """Whether X will take an API reply to this mention: the author tagged the
     account in the post's text (`posting_rules.tags_account`, the rule the
@@ -134,13 +154,17 @@ def skip_unreplyable(conn: sqlite3.Connection | None = None) -> Mapping[str, Any
     `NOT_REPLYABLE`) and closes their waiting stimuli, so the backlog shows
     what is answerable. A mention that tags the account is never touched.
     The stimulus is closed first, so a failure leaves the mention offered for
-    the next run. Local only: no call to X, nothing posted."""
+    the next run. Local only: no call to X, nothing posted. A copy that says
+    nothing about what the post quotes is left offered: the reply gate reads
+    it again before refusing it, so this skip must not decide for it."""
     from .. import stimuli
 
     conn = conn or _db()
     skipped = 0
     for row in conn.execute("SELECT id, text, conversation_id, post FROM x_mentions WHERE status = 'offered'").fetchall():
         if replyable(conn, row["text"], row["conversation_id"], row["id"], row["post"]):
+            continue
+        if _quote_unknown(row["post"], row["conversation_id"]):
             continue
         stimuli.close("x", row["id"])
         cur = conn.execute("UPDATE x_mentions SET status = 'skipped', note = ?, updated_at = ? WHERE id = ? AND status = 'offered'",
@@ -336,6 +360,11 @@ def ingest(max_results: int | None = None, offer: bool = True, x: XApi | None = 
                                  (hand.now(), post["id"]))
                     continue
                 if not replyable(conn, post.get("text"), pending["conversation_id"], post.get("id"), post):
+                    if _quote_unknown(post, pending["conversation_id"]):
+                        # The copy says nothing about what it quotes: leave
+                        # it pending for the next run instead of skipping it
+                        # for good; the reply gate reads it again first.
+                        continue
                     conn.execute("UPDATE x_mentions SET status = 'skipped', note = ?, updated_at = ? WHERE id = ?",
                                  (NOT_REPLYABLE, hand.now(), post["id"]))
                     continue

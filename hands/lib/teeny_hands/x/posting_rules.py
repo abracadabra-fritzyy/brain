@@ -974,11 +974,14 @@ def tags_account(text: Any, username: Any) -> bool:
     mention the queue offers is one the gate will accept. Only the first
     TAG_WINDOW characters count: that is what X puts in `text`, and a tag
     past it (in a long post's note_tweet, or a fullText read) does not
-    count for X's reply check."""
+    count for X's reply check. The match runs against the full text and
+    counts only when it ends inside the window: slicing first let a handle
+    cut short by the slice match as a shorter account (a tag of
+    @tinyterminal__fan past the window matched @tinyterminal_)."""
     if not username:
         return False
-    return bool(re.search(rf"(?<![A-Za-z0-9_])@{re.escape(str(username))}(?![A-Za-z0-9_])",
-                          str(text or "")[:TAG_WINDOW], re.IGNORECASE))
+    found = re.search(rf"(?<![A-Za-z0-9_])@{re.escape(str(username))}(?![A-Za-z0-9_])", str(text or ""), re.IGNORECASE)
+    return found is not None and found.end() <= TAG_WINDOW
 
 
 def check_engaged_first(
