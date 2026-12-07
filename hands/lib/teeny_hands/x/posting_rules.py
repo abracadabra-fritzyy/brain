@@ -971,10 +971,14 @@ TAG_WINDOW = 280
 def tags_account(text: Any, username: Any) -> bool:
     """Whether `text` tags @username. The one test for "this post summoned the
     account by name", shared by the reply gate and the mentions queue, so a
-    mention the queue offers is one the gate will accept."""
+    mention the queue offers is one the gate will accept. Only the first
+    TAG_WINDOW characters count: that is what X puts in `text`, and a tag
+    past it (in a long post's note_tweet, or a fullText read) does not
+    count for X's reply check."""
     if not username:
         return False
-    return bool(re.search(rf"(?<![A-Za-z0-9_])@{re.escape(str(username))}(?![A-Za-z0-9_])", str(text or ""), re.IGNORECASE))
+    return bool(re.search(rf"(?<![A-Za-z0-9_])@{re.escape(str(username))}(?![A-Za-z0-9_])",
+                          str(text or "")[:TAG_WINDOW], re.IGNORECASE))
 
 
 def check_engaged_first(

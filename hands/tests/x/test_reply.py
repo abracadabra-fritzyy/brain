@@ -479,6 +479,19 @@ class EngagedFirstTest(Replying):
         publish.reply("21", {"text": "hi"})
         self.assertEqual(len(self.posted()), 1)
 
+    def test_a_tag_only_past_280_characters_in_the_full_text_is_refused(self):
+        # twitr.to_post prefers fullText, so a long post reaches the gate
+        # with its tag past char 280 in `text`; X counts only the first 280
+        # characters, so a reply would 403. The gate must refuse it before
+        # anything is sent, like a tag that is absent from `text` entirely.
+        self.stranger("21", "x" * 300 + " @tinyterminal_ what do you think")
+        with self.assertRaises(hand.Refused) as caught:
+            publish.reply("21", {"text": "hi"})
+        self.assertEqual(caught.exception.detail["rule"], "unsolicited")
+        self.assertIn("280", str(caught.exception))
+        self.assertEqual(self.posted(), [])
+        self.assertEqual(self.table("x_replies"), [])
+
     def test_a_stored_mention_tagged_only_past_the_long_post_cut_is_refused(self):
         # 2026-11-26/27: X's webhook sent these as mentions because the tag
         # sat in the long post's `note_tweet`, past the 280 characters `text`
