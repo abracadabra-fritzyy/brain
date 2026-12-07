@@ -157,7 +157,10 @@ def offer_again(conn: sqlite3.Connection, inbox: sqlite3.Connection, cid: str) -
         return False
     if row["offered_at"] is not None and now - float(row["offered_at"]) < _backoff(int(row["offered"])):
         return False
-    sid = f"moltbook:comment:{cid}"
+    # The inbox id is built from the stripped ref (`stimuli.add` strips it),
+    # so the lookup strips too; the owed row above is looked up, and kept,
+    # under the id exactly as Moltbook gave it.
+    sid = f"moltbook:comment:{cid.strip()}"
     found = inbox.execute("SELECT status, payload FROM stimuli WHERE id = ?", (sid,)).fetchone()
     if found is None or found["status"] != "done":
         return False  # not in the inbox yet, or still waiting there

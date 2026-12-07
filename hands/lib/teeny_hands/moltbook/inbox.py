@@ -78,16 +78,19 @@ def _posts(conn, since: float, max_posts: int, max_own: int = MAX_OWN) -> dict[s
 
 
 def _known(conn, inbox, cid: str) -> bool:
-    """Whether a comment was settled by an earlier scan: in the inbox, or held."""
+    """Whether a comment was settled by an earlier scan: in the inbox, or held.
+    The inbox lookup strips the id: `stimuli.add` stores the ref stripped,
+    so a comment id with surrounding whitespace is the same row. The held
+    lookup keeps the id as Moltbook gave it, as the held record does."""
     if conn.execute("SELECT 1 FROM moltbook_held WHERE comment_id = ?", (cid,)).fetchone():
         return True
-    return inbox.execute("SELECT 1 FROM stimuli WHERE id = ?", (f"moltbook:comment:{cid}",)).fetchone() is not None
+    return inbox.execute("SELECT 1 FROM stimuli WHERE id = ?", (f"moltbook:comment:{cid.strip()}",)).fetchone() is not None
 
 
 def _held_only(conn, inbox, cid: str) -> bool:
     """Held, and not (yet) released into the inbox."""
     return (conn.execute("SELECT 1 FROM moltbook_held WHERE comment_id = ?", (cid,)).fetchone() is not None
-            and inbox.execute("SELECT 1 FROM stimuli WHERE id = ?", (f"moltbook:comment:{cid}",)).fetchone() is None)
+            and inbox.execute("SELECT 1 FROM stimuli WHERE id = ?", (f"moltbook:comment:{cid.strip()}",)).fetchone() is None)
 
 
 def _keep_held(conn, cid: str, post_id: str, hold_id: int | None, payload: Json) -> None:

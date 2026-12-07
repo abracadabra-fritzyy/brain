@@ -122,3 +122,18 @@ class HeldCommentTest(InboxCase):
         self.assertEqual([(s["ref"], s["who"]) for s in got], [("f17", "templeofmolt")])
         self.assertEqual(got[0]["payload"], {"post_id": "own1", "on_own_post": True, "depth": 1, "can_answer": True})
         self.assertEqual(len(self.holds_for("f17")), 1)
+
+
+class PaddedIdTest(InboxCase):
+    """A Moltbook comment id with surrounding whitespace is the same comment
+    as the bare id: `stimuli.add` stores the stripped ref, so the inbox's
+    lookups must strip too (CodeRabbit on #1114)."""
+
+    def test_a_padded_comment_id_is_known_once_it_is_in_the_inbox(self):
+        self.assertTrue(stimuli.add("moltbook", "comment", "c1", "hi", who="crabby"))
+        conn = rules.db()
+        self.assertTrue(inbox._known(conn, stimuli.db(), " c1 "))
+        # Held, but already in the inbox: not held-only.
+        conn.execute("INSERT INTO moltbook_held (comment_id, post_id, hold_id, at, payload) VALUES (' c1 ', 'own1', NULL, ?, '{}')",
+                     (hand.now(),))
+        self.assertFalse(inbox._held_only(conn, stimuli.db(), " c1 "))
