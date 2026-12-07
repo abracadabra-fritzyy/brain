@@ -129,13 +129,18 @@ def add(surface: str, kind: str, ref: str, text: str, who: str | None = None,
             raise hand.HandError(f"a stimulus needs a {name}")
     if not isinstance(text, str) or not text.strip():
         raise hand.HandError("a stimulus needs text")
+    # The id is the dedup key and the columns are the same event: strip
+    # kind/ref once here, so " 111 " and "111" (and " mention " and
+    # "mention") build the same id that has() and again() look up.
+    kind = kind.strip()
+    ref = ref.strip()
     now = hand.now()
     conn = db()
     with hand.transaction(conn):
         cur = conn.execute(
             "INSERT OR IGNORE INTO stimuli (id, surface, kind, ref, who, text, payload, at, status, updated_at)"
             " VALUES (?,?,?,?,?,?,?,?,?, ?)",
-            (f"{surface}:{kind}:{ref}", surface, kind.strip(), ref.strip(), who,
+            (f"{surface}:{kind}:{ref}", surface, kind, ref, who,
              _clip(text, NUDGE_TEXT_CHARS if surface == "nudge" else MAX_TEXT_CHARS),
              json.dumps(dict(payload or {}), ensure_ascii=False), at if at is not None else now,
              "filed" if surface in FILED_SURFACES else "pending", now),
@@ -146,7 +151,7 @@ def add(surface: str, kind: str, ref: str, text: str, who: str | None = None,
 def has(surface: str, kind: str, ref: str) -> bool:
     """Whether the inbox already holds this event, whatever its status: a
     caller that pays to screen an event (hands/hn) asks first."""
-    row = db().execute("SELECT 1 FROM stimuli WHERE id = ?", (f"{surface}:{kind}:{ref.strip()}",)).fetchone()
+    row = db().execute("SELECT 1 FROM stimuli WHERE id = ?", (f"{surface}:{kind.strip()}:{ref.strip()}",)).fetchone()
     return row is not None
 
 
@@ -155,6 +160,8 @@ def again(surface: str, kind: str, ref: str, payload: Mapping[str, Any]) -> bool
     with new details: something a beat read and left that is still owed
     (a comment on Teeny's own Moltbook post, moltbook/owed.py). False when
     it is not there or not settled (pending or taken already)."""
+    kind = kind.strip()
+    ref = ref.strip()
     now = hand.now()
     conn = db()
     with hand.transaction(conn):

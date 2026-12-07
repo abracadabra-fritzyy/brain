@@ -48,6 +48,17 @@ class InboxTest(Scratch):
         self.assertFalse(stimuli.add("x", "mention", "111", "gm teeny again", who="ana"))
         self.assertEqual(stimuli.counts()["pending"], 1)
 
+    def test_whitespace_around_kind_or_ref_is_the_same_event(self):
+        # The id is built from kind/ref while the columns are stored
+        # stripped, so " 111 " and "111" must land once, and a row added
+        # with a padded kind must still be visible to has().
+        self.assertTrue(stimuli.add("x", "mention", " 111 ", "gm teeny", who="ana"))
+        self.assertFalse(stimuli.add("x", "mention", "111", "gm teeny again", who="ana"))
+        self.assertEqual(stimuli.counts()["pending"], 1)
+        self.assertTrue(stimuli.add("x", " mention ", "222", "hi"))
+        self.assertTrue(stimuli.has("x", "mention", "222"))
+        self.assertEqual(stimuli.counts()["pending"], 2)
+
     def test_the_health_check_is_a_surface(self):
         self.assertTrue(stimuli.add("health", "alarm", "outage:1", "your model is not answering"))
 
