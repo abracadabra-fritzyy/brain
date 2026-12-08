@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import sqlite3
 from typing import Any, Iterable, Mapping
 
 from . import hand
@@ -97,8 +98,34 @@ CREATE TABLE IF NOT EXISTS mind_notes (
 Json = dict[str, Any]
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Brings ids written before kind/ref were stripped up to the id the
+    current code builds. The columns were always stored stripped, so the
+    canonical id is `surface:kind:ref` from the row itself; a row whose id
+    still carries the padding (`moltbook:comment: 42 `) is found by no
+    id lookup (has, again, add, the Moltbook inbox), and re-adding the
+    same event would insert a second row. A row whose canonical id is
+    already taken (the same event arrived twice, once padded and once
+    not) is left alone: the canonical row is the live one. Only writes
+    when a legacy row is there, so a clean inbox stays read-only."""
+    legacy = conn.execute(
+        "SELECT 1 FROM stimuli WHERE id <> surface || ':' || kind || ':' || ref LIMIT 1"
+    ).fetchone()
+    if legacy is None:
+        return
+    with hand.transaction(conn):
+        conn.execute(
+            "UPDATE stimuli SET id = surface || ':' || kind || ':' || ref"
+            " WHERE id <> surface || ':' || kind || ':' || ref"
+            " AND NOT EXISTS (SELECT 1 FROM stimuli s2"
+            " WHERE s2.id = stimuli.surface || ':' || stimuli.kind || ':' || stimuli.ref)"
+        )
+
+
 def db():
-    return hand.open_db(SCHEMA)
+    conn = hand.open_db(SCHEMA)
+    _migrate(conn)
+    return conn
 
 
 def to_mind() -> bool:

@@ -59,6 +59,48 @@ class InboxTest(Scratch):
         self.assertTrue(stimuli.has("x", "mention", "222"))
         self.assertEqual(stimuli.counts()["pending"], 2)
 
+    def test_a_row_stored_under_a_padded_id_is_found_after_the_upgrade(self):
+        # Before the strip, add() built the id from the raw kind/ref while
+        # the columns were stored stripped, so a row stored under
+        # "moltbook:comment: 42 " must still be found: has() sees it,
+        # again() puts it back to pending, and re-adding the same event
+        # must not insert a second row.
+        conn = stimuli.db()
+        conn.execute(
+            "INSERT INTO stimuli (id, surface, kind, ref, who, text, payload, at, status, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("moltbook:comment: 42 ", "moltbook", "comment", "42", None, "owed",
+             "{}", T0, "done", T0),
+        )
+        conn.commit()
+        conn.close()
+        self.assertTrue(stimuli.has("moltbook", "comment", "42"))
+        self.assertTrue(stimuli.again("moltbook", "comment", " 42 ", {"n": 1}))
+        self.assertFalse(stimuli.add("moltbook", "comment", "42", "owed again"))
+        self.assertEqual(stimuli.counts()["pending"], 1)
+
+    def test_a_padded_id_whose_canonical_row_already_exists_is_left_alone(self):
+        # The same event arrived twice before the upgrade, once padded and
+        # once not: the migration must not rewrite the legacy id onto the
+        # canonical one (a primary-key clash), so the legacy row stays and
+        # the canonical row is the live one.
+        conn = stimuli.db()
+        conn.executemany(
+            "INSERT INTO stimuli (id, surface, kind, ref, who, text, payload, at, status, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [("moltbook:comment: 42 ", "moltbook", "comment", "42", None, "owed", "{}", T0, "done", T0),
+             ("moltbook:comment:42", "moltbook", "comment", "42", None, "owed", "{}", T0, "done", T0)],
+        )
+        conn.commit()
+        conn.close()
+        self.assertTrue(stimuli.has("moltbook", "comment", "42"))
+        self.assertTrue(stimuli.again("moltbook", "comment", "42", {"n": 1}))
+        self.assertEqual(stimuli.counts()["pending"], 1)
+        conn = stimuli.db()
+        ids = [r[0] for r in conn.execute("SELECT id FROM stimuli ORDER BY id")]
+        conn.close()
+        self.assertEqual(ids, ["moltbook:comment: 42 ", "moltbook:comment:42"])
+
     def test_the_health_check_is_a_surface(self):
         self.assertTrue(stimuli.add("health", "alarm", "outage:1", "your model is not answering"))
 
