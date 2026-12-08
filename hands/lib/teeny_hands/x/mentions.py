@@ -210,8 +210,26 @@ def _store(
     """One post into the queue, once: screened, or skipped when it is the
     account's own or already answered. With `screen` False (X's webhook,
     where the judge cannot be reached) a post that would be screened is
-    queued `unscreened`, for `screen_queued` to screen in the spine."""
-    if conn.execute("SELECT 1 FROM x_mentions WHERE id = ?", (post["id"],)).fetchone():
+    queued `unscreened`, for `screen_queued` to screen in the spine. A later
+    copy of a pending mention whose stored copy says nothing about what it
+    quotes enriches that copy when it carries the quote: otherwise the row
+    waits forever, because the offer pass leaves it pending and no later
+    copy ever reaches it."""
+    existing = conn.execute("SELECT post, conversation_id, status FROM x_mentions WHERE id = ?", (post["id"],)).fetchone()
+    if existing:
+        if (existing["status"] == "pending"
+                and _quote_unknown(existing["post"], existing["conversation_id"])
+                and (post.get("quotedId") is not None or post.get("conversationId") is not None)):
+            # The timeline's v2 shape (or a webhook redelivery) says what
+            # the stored copy did not: take it, so the offer pass in this
+            # same run can decide the row — offered when it quotes or answers
+            # one of the account's posts, skipped when the quote is now known
+            # absent. A copy that says nothing new is still dropped, and a
+            # row already decided is never rewritten.
+            conn.execute(
+                "UPDATE x_mentions SET text = ?, post = ?, conversation_id = ?, updated_at = ? WHERE id = ?",
+                (post["text"], json.dumps(post, ensure_ascii=False), post.get("conversationId"), now, post["id"]),
+            )
         return
     status, note, hold_id = "pending", None, None
     if post.get("authorId") == me["id"]:

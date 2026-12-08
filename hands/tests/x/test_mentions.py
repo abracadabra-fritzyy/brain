@@ -413,3 +413,35 @@ class ReplyableTest(IngestBase):
         out = mentions.ingest()
         self.assertEqual(out["offered"], 0)
         self.assertEqual(self.statuses(), {"1": "pending", "2": "skipped"})
+
+    def test_a_later_copy_that_says_more_about_the_quote_resolves_a_pending_mention(self):
+        # Regression: CodeRabbit on the quote-unknown deferral — a pending
+        # mention whose stored copy says nothing of its quote hit `continue`
+        # on every ingest run, and `_store` dropped every later copy of the
+        # same id, so the row waited forever and never reached the reply
+        # gate. A later copy that carries the quote (the timeline's v2 shape)
+        # must enrich the stored copy, and the same run must then decide it:
+        # offered when it quotes one of the account's posts, skipped when the
+        # quote is now known absent.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('901', 'post', 'my post', 1)")
+        for mention_id in ("1", "2"):
+            conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                         " VALUES (?, 'u', 'ana', NULL, 'no tag here', ?, 'pending', 1, 1)",
+                         (mention_id, json.dumps({"id": mention_id})))
+        richer = {
+            "data": [
+                {"id": "1", "author_id": "7", "text": "no tag here", "conversation_id": "c1",
+                 "referenced_tweets": [{"type": "quoted", "id": "901"}]},
+                {"id": "2", "author_id": "7", "text": "no tag here", "conversation_id": "c2"},
+            ],
+            "includes": {"users": [{"id": "7", "username": "user7"}]},
+            "meta": {"newest_id": "2", "result_count": 2},
+        }
+        self.x.route("GET", MENTIONS, richer)
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 1)
+        self.assertEqual(self.statuses(), {"1": "offered", "2": "skipped"})
+        stored = conn.execute("SELECT conversation_id, post FROM x_mentions WHERE id = '1'").fetchone()
+        self.assertEqual(stored["conversation_id"], "c1")
+        self.assertEqual(json.loads(stored["post"]).get("quotedId"), "901")
