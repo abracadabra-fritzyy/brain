@@ -717,3 +717,36 @@ class TagsAccountWindowTest(unittest.TestCase):
 
     def test_a_tag_straddling_the_window_does_not_count(self):
         self.assertFalse(posting_rules.tags_account("x" * 270 + " @tinyterminal_ hi", "tinyterminal_"))
+
+    def test_a_tag_that_is_one_of_the_leading_reply_mentions_counts(self):
+        # Regression: tiny-terminal on #1113 — X does not count the
+        # auto-filled reply @mentions at the start of a reply toward 280,
+        # so in a busy thread the account's handle can sit past index 280
+        # in Python characters and still be a tag X counts.
+        prefix = " ".join(f"@user{i:02d}" for i in range(35))
+        self.assertTrue(posting_rules.tags_account(prefix + " @tinyterminal_ great point", "tinyterminal_"))
+
+    def test_a_tag_after_the_reply_mention_prefix_counts_within_280(self):
+        # Same rule, the tag after the prefix: only the words past the
+        # prefix count, so a tag past 280 raw characters still counts.
+        prefix = " ".join(f"@user{i:02d}" for i in range(35))
+        self.assertTrue(posting_rules.tags_account(prefix + " some words here @tinyterminal_", "tinyterminal_"))
+
+    def test_an_ampersand_entity_before_the_tag_counts_as_one_character(self):
+        # Regression: tiny-terminal on #1113 — v2 `text` is HTML-escaped,
+        # so `&` arrives as `&amp;`, five characters here and one for X.
+        # Sixty of them push the tag past 280 raw characters; X counts 253.
+        self.assertTrue(posting_rules.tags_account("a &amp; " * 60 + "@tinyterminal_", "tinyterminal_"))
+
+    def test_a_zwj_emoji_before_the_tag_counts_as_two(self):
+        # Regression: tiny-terminal on #1113 — a ZWJ emoji is several code
+        # points, and X weighs the whole sequence as 2. A hundred family
+        # emoji push the tag past 280 raw characters; X counts 214.
+        family = "\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466"
+        self.assertTrue(posting_rules.tags_account(family * 100 + " @tinyterminal_", "tinyterminal_"))
+
+    def test_a_long_url_before_the_tag_counts_as_23(self):
+        # X wraps every URL as t.co and counts it as 23 characters, so a
+        # long link before the tag must not push the tag out of the window.
+        text = "https://example.com/" + "x" * 81 + "y" * 170 + " @tinyterminal_"
+        self.assertTrue(posting_rules.tags_account(text, "tinyterminal_"))

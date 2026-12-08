@@ -130,11 +130,11 @@ def _quote_unknown(post: Any, conversation_id: Any = None) -> bool:
 def replyable(conn: sqlite3.Connection, text: Any, conversation_id: Any = None, post_id: Any = None, post: Any = None) -> bool:
     """Whether X will take an API reply to this mention: the author tagged the
     account in the post's text (`posting_rules.tags_account`, the rule the
-    reply gate applies, which counts only the first 280 characters X puts in
-    `text`), or the stored post answers or quotes one of the account's own posts,
-    or sits in a conversation rooted at one (the gate's ledger steps, which
-    look in `x_posts`). A mention that fails all of these can never be
-    answered by reply. `post` is the stored post (a dict or its JSON)."""
+    reply gate applies, which counts the tag the way X does), or the stored
+    post answers or quotes one of the account's own posts, or sits in a
+    conversation rooted at one (the gate's ledger steps, which look in
+    `x_posts`). A mention that fails all of these can never be answered by
+    reply. `post` is the stored post (a dict or its JSON)."""
     if rules.tags_account(text, _username()):
         return True
     if isinstance(post, str):
@@ -204,6 +204,24 @@ def _offer(post: Json) -> None:
     )
 
 
+#: The reference fields a later copy may add to a stored mention: what the
+#: post quotes, answers or sits under. Only these move.
+_REFERENCE_FIELDS = ("quotedId", "conversationId", "inReplyToId", "inReplyToUserId")
+
+
+def _merge_reference_fields(stored: Mapping[str, Any], newer: Mapping[str, Any]) -> dict[str, Any]:
+    """A stored mention copy enriched with what a later copy says about its
+    references, and nothing else. The stored text stays: it is the one the
+    guard screened, and the timeline's shorter copy must not replace a
+    webhook copy's longer text — or the author fields only the webhook
+    sets — with its truncated `text`."""
+    merged = dict(stored)
+    for field in _REFERENCE_FIELDS:
+        if newer.get(field) is not None:
+            merged[field] = newer[field]
+    return merged
+
+
 def _store(
     conn, me: Mapping[str, Any], post: Mapping[str, Any], counts: dict[str, int], now: float, screen: bool = True
 ) -> None:
@@ -212,27 +230,42 @@ def _store(
     where the judge cannot be reached) a post that would be screened is
     queued `unscreened`, for `screen_queued` to screen in the spine. A later
     copy of a pending — or not yet screened — mention whose stored copy says
-    nothing about what it quotes enriches that copy when it carries the quote:
-    otherwise the row waits forever, because the offer pass leaves it pending
-    and no later copy ever reaches it."""
+    nothing about what it quotes enriches that copy's reference fields when
+    it carries the quote: otherwise the row waits forever, because the offer
+    pass leaves it pending and no later copy ever reaches it. Only the
+    reference fields move — the stored text is the one that was screened, so
+    it stays, and the row keeps its status."""
     existing = conn.execute("SELECT post, conversation_id, status FROM x_mentions WHERE id = ?", (post["id"],)).fetchone()
     if existing:
         if (existing["status"] in ("pending", "unscreened")
                 and _quote_unknown(existing["post"], existing["conversation_id"])
                 and (post.get("quotedId") is not None or post.get("conversationId") is not None)):
             # The timeline's v2 shape (or a webhook redelivery) says what
-            # the stored copy did not: take it, so the offer pass in this
-            # same run can decide the row — offered when it quotes or answers
-            # one of the account's posts, skipped when the quote is now known
-            # absent. A copy that says nothing new is still dropped, and a
-            # row already decided is never rewritten. The row goes back to
-            # `unscreened`: a `pending` row was screened on its old text,
-            # and the new copy can carry different text (the webhook's
-            # `extended_tweet.full_text` against the timeline's `text`), so
-            # the new text is screened before anything is offered.
+            # the stored copy did not: merge only its reference fields in,
+            # so the offer pass in this same run can decide the row —
+            # offered when it quotes or answers one of the account's posts,
+            # skipped when the quote is now known absent. A copy that says
+            # nothing new is still dropped, and a row already decided is
+            # never rewritten. The stored text stays, so the row keeps the
+            # screen verdict it already has and is not sent back to
+            # `unscreened`: the new copy can carry a different (shorter)
+            # text, and screening that would lose the stored one. The
+            # update is guarded on the status the SELECT read: the webhook
+            # takes no lock, so ingest may have decided the row in between,
+            # and a decided row must not go back to `unscreened` to be
+            # screened and offered a second time.
+            try:
+                stored_post = json.loads(existing["post"])
+            except ValueError:
+                stored_post = None
+            if isinstance(stored_post, Mapping):
+                merged = _merge_reference_fields(stored_post, post)
+            else:
+                # A stored copy that cannot be read has nothing to keep.
+                merged = dict(post)
             conn.execute(
-                "UPDATE x_mentions SET text = ?, post = ?, conversation_id = ?, status = 'unscreened', note = NULL, hold_id = NULL, updated_at = ? WHERE id = ?",
-                (post["text"], json.dumps(post, ensure_ascii=False), post.get("conversationId"), now, post["id"]),
+                "UPDATE x_mentions SET post = ?, conversation_id = ?, updated_at = ? WHERE id = ? AND status IN ('pending', 'unscreened')",
+                (json.dumps(merged, ensure_ascii=False), merged.get("conversationId"), now, post["id"]),
             )
         return
     status, note, hold_id = "pending", None, None
@@ -381,7 +414,10 @@ def ingest(max_results: int | None = None, offer: bool = True, x: XApi | None = 
                 if pending["conversation_id"] in drops:
                     # An entry to an open Tiny Drop: hands/giveaway reads it from
                     # this row; answering every entry would be reply spam.
-                    conn.execute("UPDATE x_mentions SET status = 'skipped', note = 'drop entry', updated_at = ? WHERE id = ?",
+                    # Guarded on still pending: a richer copy may have reset
+                    # the row to `unscreened` while it was being judged, and
+                    # that copy still needs its screen.
+                    conn.execute("UPDATE x_mentions SET status = 'skipped', note = 'drop entry', updated_at = ? WHERE id = ? AND status = 'pending'",
                                  (hand.now(), post["id"]))
                     continue
                 if not replyable(conn, post.get("text"), pending["conversation_id"], post.get("id"), post):
@@ -390,7 +426,7 @@ def ingest(max_results: int | None = None, offer: bool = True, x: XApi | None = 
                         # it pending for the next run instead of skipping it
                         # for good; the reply gate reads it again first.
                         continue
-                    conn.execute("UPDATE x_mentions SET status = 'skipped', note = ?, updated_at = ? WHERE id = ?",
+                    conn.execute("UPDATE x_mentions SET status = 'skipped', note = ?, updated_at = ? WHERE id = ? AND status = 'pending'",
                                  (NOT_REPLYABLE, hand.now(), post["id"]))
                     continue
                 try:
@@ -399,10 +435,14 @@ def ingest(max_results: int | None = None, offer: bool = True, x: XApi | None = 
                     # The rest would fail the same way; the next run retries.
                     failed = str(exc)
                     break
-                conn.execute(
-                    "UPDATE x_mentions SET status = 'offered', updated_at = ? WHERE id = ?", (hand.now(), post["id"])
-                )
-                offered += 1
+                # Guarded on still pending: a richer copy may have reset the
+                # row to `unscreened` while the offer was going out. The
+                # offer already went out for the old copy (a duplicate is
+                # dropped either way), and the new copy is screened and
+                # offered on its own terms; only count a row that moved.
+                offered += conn.execute(
+                    "UPDATE x_mentions SET status = 'offered', updated_at = ? WHERE id = ? AND status = 'pending'", (hand.now(), post["id"])
+                ).rowcount
         new = {status: n for status, n in counts.items() if n}
         result: dict[str, Any] = {"read": len(posts), "new": new, "offered": offered, "cursor": newest or since_id}
         if any(screened.values()):

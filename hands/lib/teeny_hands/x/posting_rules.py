@@ -85,6 +85,7 @@ Times are seconds since the epoch (`hand.now()`); what a caller reads is ISO
 from __future__ import annotations
 
 import contextlib
+import html
 import json
 import re
 import sqlite3
@@ -968,20 +969,85 @@ def check_not_own(target: Mapping[str, Any], account_id: str) -> None:
 TAG_WINDOW = 280
 
 
+#: A leading run of @mentions X auto-fills at the start of a reply, which X
+#: does not count toward the 280.
+_MENTION_PREFIX = re.compile(r"(?:@[A-Za-z0-9_]{1,15} )+")
+
+
+#: The code-point ranges that start an emoji. X weighs the whole emoji — a
+#: ZWJ sequence, a flag pair, a skin tone included — as 2 characters.
+_EMOJI_BASE = (
+    (0x00A9, 0x00AE), (0x203C, 0x203C), (0x2049, 0x2049), (0x2122, 0x2122), (0x2139, 0x2139),
+    (0x2194, 0x21AA), (0x231A, 0x23FF), (0x2600, 0x27BF), (0x2B00, 0x2BFF),
+    (0x3030, 0x3030), (0x303D, 0x303D), (0x3297, 0x3297), (0x3299, 0x3299),
+    (0x1F000, 0x1FAFF), (0x1F1E6, 0x1F1FF),
+)
+
+
+def _is_emoji_base(char: str) -> bool:
+    point = ord(char)
+    return any(low <= point <= high for low, high in _EMOJI_BASE)
+
+
+def _x_length(text: str) -> int:
+    """How many characters X counts in `text`: each URL 23 (t.co), each
+    emoji — a ZWJ sequence, a flag pair, a skin tone included — 2, every
+    other character 1. The text must already be unescaped (`&amp;` is one
+    character for X, five in the raw text)."""
+    length = 0
+    i = 0
+    while i < len(text):
+        if text.startswith("http://", i) or text.startswith("https://", i):
+            while i < len(text) and not text[i].isspace():
+                i += 1
+            length += 23
+            continue
+        char = text[i]
+        if _is_emoji_base(char):
+            i += 1
+            if 0x1F1E6 <= ord(char) <= 0x1F1FF and i < len(text) and 0x1F1E6 <= ord(text[i]) <= 0x1F1FF:
+                i += 1  # a flag is two regional indicators, one emoji
+            while i < len(text):
+                point = ord(text[i])
+                if point == 0xFE0F or 0x1F3FB <= point <= 0x1F3FF or point == 0x20E3:
+                    i += 1
+                elif point == 0x200D and i + 1 < len(text) and _is_emoji_base(text[i + 1]):
+                    i += 2
+                else:
+                    break
+            length += 2
+            continue
+        length += 1
+        i += 1
+    return length
+
+
 def tags_account(text: Any, username: Any) -> bool:
     """Whether `text` tags @username. The one test for "this post summoned the
     account by name", shared by the reply gate and the mentions queue, so a
-    mention the queue offers is one the gate will accept. Only the first
-    TAG_WINDOW characters count: that is what X puts in `text`, and a tag
-    past it (in a long post's note_tweet, or a fullText read) does not
-    count for X's reply check. The match runs against the full text and
-    counts only when it ends inside the window: slicing first let a handle
-    cut short by the slice match as a shorter account (a tag of
-    @tinyterminal__fan past the window matched @tinyterminal_)."""
+    mention the queue offers is one the gate will accept. The tag counts
+    when it falls inside the first TAG_WINDOW characters as X counts them:
+    X's `text` is HTML-escaped (`&amp;` is one character, not five), X does
+    not count the auto-filled reply @mentions at the start of a reply, a URL
+    counts 23, and an emoji — a ZWJ sequence included — counts 2. A tag past
+    the window (in a long post's note_tweet, or a fullText read) does not
+    count for X's reply check. The match runs against the full text and is
+    measured, not sliced: slicing first let a handle cut short by the slice
+    match as a shorter account (a tag of @tinyterminal__fan past the window
+    matched @tinyterminal_)."""
     if not username:
         return False
-    found = re.search(rf"(?<![A-Za-z0-9_])@{re.escape(str(username))}(?![A-Za-z0-9_])", str(text or ""), re.IGNORECASE)
-    return found is not None and found.end() <= TAG_WINDOW
+    text = str(text or "")
+    found = re.search(rf"(?<![A-Za-z0-9_])@{re.escape(str(username))}(?![A-Za-z0-9_])", text, re.IGNORECASE)
+    if found is None:
+        return False
+    prefix = _MENTION_PREFIX.match(text)
+    if prefix and found.start() < prefix.end():
+        # The tag is one of the leading @mentions: X counts those as
+        # mentions of the accounts named, whatever follows.
+        return True
+    head = text[prefix.end() if prefix else 0: found.end()]
+    return _x_length(html.unescape(head)) <= TAG_WINDOW
 
 
 def check_engaged_first(
