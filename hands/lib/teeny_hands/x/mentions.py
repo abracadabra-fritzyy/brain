@@ -225,9 +225,13 @@ def _store(
             # same run can decide the row — offered when it quotes or answers
             # one of the account's posts, skipped when the quote is now known
             # absent. A copy that says nothing new is still dropped, and a
-            # row already decided is never rewritten.
+            # row already decided is never rewritten. The row goes back to
+            # `unscreened`: a `pending` row was screened on its old text,
+            # and the new copy can carry different text (the webhook's
+            # `extended_tweet.full_text` against the timeline's `text`), so
+            # the new text is screened before anything is offered.
             conn.execute(
-                "UPDATE x_mentions SET text = ?, post = ?, conversation_id = ?, updated_at = ? WHERE id = ?",
+                "UPDATE x_mentions SET text = ?, post = ?, conversation_id = ?, status = 'unscreened', note = NULL, hold_id = NULL, updated_at = ? WHERE id = ?",
                 (post["text"], json.dumps(post, ensure_ascii=False), post.get("conversationId"), now, post["id"]),
             )
         return
@@ -272,14 +276,17 @@ def screen_queued(conn, counts: dict[str, int]) -> None:
     """Screens each mention the webhook queued unscreened, oldest first: the
     inbound guard (the lexicon, then the judge) makes it `pending` or `held`,
     as `_store` would have. Runs in the spine, beside the core; a judge that
-    cannot be reached holds (and the guard's re-screen asks again later)."""
+    cannot be reached holds (and the guard's re-screen asks again later). The
+    update is bound to the payload that was screened, so a copy that replaced
+    the row while the judge was deciding keeps it `unscreened` for the next
+    run instead of taking the old verdict."""
     for row in conn.execute("SELECT post FROM x_mentions WHERE status = 'unscreened' ORDER BY CAST(id AS INTEGER)").fetchall():
         post = json.loads(row["post"])
         verdict = _screen(post)
         status, note, hold_id = ("pending", None, None) if verdict.kind == "allow" else ("held", verdict.reason, verdict.hold_id)
         changed = conn.execute(
-            "UPDATE x_mentions SET status = ?, note = ?, hold_id = ?, updated_at = ? WHERE id = ? AND status = 'unscreened'",
-            (status, note, hold_id, hand.now(), post["id"]),
+            "UPDATE x_mentions SET status = ?, note = ?, hold_id = ?, updated_at = ? WHERE id = ? AND status = 'unscreened' AND post = ?",
+            (status, note, hold_id, hand.now(), post["id"], row["post"]),
         ).rowcount
         if changed:
             counts[status] += 1

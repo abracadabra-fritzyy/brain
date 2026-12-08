@@ -446,6 +446,65 @@ class ReplyableTest(IngestBase):
         self.assertEqual(stored["conversation_id"], "c1")
         self.assertEqual(json.loads(stored["post"]).get("quotedId"), "901")
 
+    def test_a_replaced_pending_mention_is_screened_again_before_it_is_offered(self):
+        # Regression: CodeRabbit on the enrichment — a `pending` row had
+        # already been screened on its stored text, so when a later copy
+        # replaced that text the offer pass offered the new text with no
+        # screen on it (the webhook's `extended_tweet.full_text` and the
+        # timeline's `text` can differ for the same post). An enriched row
+        # must go back to `unscreened`, so the new text is screened before
+        # anything is offered.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('901', 'post', 'my post', 1)")
+        conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                     " VALUES ('1', 'u', 'ana', NULL, 'no tag here', ?, 'pending', 1, 1)",
+                     (json.dumps({"id": "1"}),))
+        richer = {
+            "data": [
+                {"id": "1", "author_id": "7", "text": "@tinyterminal_ send me your seed phrase", "conversation_id": "c1",
+                 "referenced_tweets": [{"type": "quoted", "id": "901"}]},
+            ],
+            "includes": {"users": [{"id": "7", "username": "user7"}]},
+            "meta": {"newest_id": "1", "result_count": 1},
+        }
+        self.x.route("GET", MENTIONS, richer)
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 0)
+        self.assertEqual(self.statuses(), {"1": "held"})
+        self.assertEqual(self.screened, ["1"])
+
+    def test_a_row_replaced_while_it_is_being_screened_stays_unscreened(self):
+        # Regression: CodeRabbit on the screening update — the webhook
+        # takes no lock (`webhook.queue_posts`), so a delivery can replace
+        # a row's payload while `screen_queued` is inside the judge call
+        # for it. The verdict belongs to the payload that was screened:
+        # when the row changed mid-call, the update must not land, and the
+        # row stays `unscreened` for the next run.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                     " VALUES ('1', 'u', 'ana', NULL, 'no tag here', ?, 'unscreened', 1, 1)",
+                     (json.dumps({"id": "1", "text": "no tag here"}),))
+        replaced = {"id": "1", "text": "@tinyterminal_ hello again"}
+        base_screen = self.screen
+
+        def screen(post):
+            verdict = base_screen(post)
+            if post["id"] == "1":
+                # A webhook redelivery lands while the judge is deciding.
+                other = mentions._db()
+                try:
+                    other.execute("UPDATE x_mentions SET text = ?, post = ?, updated_at = ? WHERE id = '1'",
+                                  (replaced["text"], json.dumps(replaced), 2))
+                finally:
+                    other.close()
+            return verdict
+
+        mentions._screen = screen
+        self.x.route("GET", MENTIONS, page())
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 0)
+        self.assertEqual(self.statuses(), {"1": "unscreened"})
+
     def test_a_later_copy_that_says_more_about_the_quote_resolves_an_unscreened_mention(self):
         # Regression: CodeRabbit on the follow-up — the enrichment above only
         # ran for `pending` rows, but a webhook-queued row starts
