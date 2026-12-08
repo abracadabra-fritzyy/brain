@@ -211,13 +211,13 @@ def _store(
     account's own or already answered. With `screen` False (X's webhook,
     where the judge cannot be reached) a post that would be screened is
     queued `unscreened`, for `screen_queued` to screen in the spine. A later
-    copy of a pending mention whose stored copy says nothing about what it
-    quotes enriches that copy when it carries the quote: otherwise the row
-    waits forever, because the offer pass leaves it pending and no later
-    copy ever reaches it."""
+    copy of a pending — or not yet screened — mention whose stored copy says
+    nothing about what it quotes enriches that copy when it carries the quote:
+    otherwise the row waits forever, because the offer pass leaves it pending
+    and no later copy ever reaches it."""
     existing = conn.execute("SELECT post, conversation_id, status FROM x_mentions WHERE id = ?", (post["id"],)).fetchone()
     if existing:
-        if (existing["status"] == "pending"
+        if (existing["status"] in ("pending", "unscreened")
                 and _quote_unknown(existing["post"], existing["conversation_id"])
                 and (post.get("quotedId") is not None or post.get("conversationId") is not None)):
             # The timeline's v2 shape (or a webhook redelivery) says what
