@@ -181,7 +181,8 @@ def _cached(conn: sqlite3.Connection, kind: str, needle: str) -> list[Any]:
 
 def _known_comment(conn: sqlite3.Connection, cid: str) -> tuple[bool, str | None]:
     """Whether `cid` is a comment's id this box has seen, and its post's id
-    when that is known too."""
+    when that is known too. The inbox lookup strips the id: `stimuli.add`
+    stores the ref stripped, so a padded id is the same row."""
     known = False
     for sql in ("SELECT post_id FROM moltbook_comments WHERE comment_id = ?",
                 "SELECT post_id FROM moltbook_held WHERE comment_id = ?"):
@@ -190,7 +191,7 @@ def _known_comment(conn: sqlite3.Connection, cid: str) -> tuple[bool, str | None
             if post_id:
                 return True, str(post_id)
     inbox = stimuli.db()
-    for (payload,) in _rows(inbox, "SELECT payload FROM stimuli WHERE id = ?", (f"moltbook:comment:{cid}",)):
+    for (payload,) in _rows(inbox, "SELECT payload FROM stimuli WHERE id = ?", (f"moltbook:comment:{cid.strip()}",)):
         known = True
         try:
             post_id = json.loads(payload or "{}").get("post_id")

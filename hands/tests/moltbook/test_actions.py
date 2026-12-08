@@ -449,6 +449,16 @@ class CommentTest(Scratch, Refusing):
         self.assertIn("its post's id is not known here", caught.reason)
         self.assertEqual(self.mb.seen, [])
 
+    def test_a_padded_comment_id_is_known_from_the_inbox(self):
+        # The inbox stores the ref stripped, so a padded id must still find
+        # the row: otherwise the comment_as_post hint names the wrong post.
+        from teeny_hands import stimuli
+
+        stimuli.add("moltbook", "comment", self.THEIRS, "hi",
+                    payload={"post_id": self.ITS_POST, "on_own_post": False})
+        conn = hand.open_db(rules.SCHEMA)
+        self.assertEqual(actions._known_comment(conn, f" {self.THEIRS} "), (True, self.ITS_POST))
+
     def test_a_post_id_as_parent_id_is_refused(self):
         from teeny_hands import stimuli
 

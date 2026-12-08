@@ -151,6 +151,19 @@ class OwedScanTest(InboxCase):
         inbox.scan()
         self.assertEqual(owed_rows()["c4"]["status"], "held")
 
+    def test_a_padded_comment_id_is_offered_again(self):
+        # The same padded id, owed: a comment the mind read and left must be
+        # offered again, which needs the stripped lookup in `offer_again` too.
+        self.thread(comment(" c1 ", "rossum", "what does the ledger keep?"))
+        inbox.scan()
+        self.assertEqual([s["ref"] for s in self.read_and_settle()], ["c1"])
+        # The beat settled it and answered nothing. A later scan offers it again.
+        self.at(T0 + 16 * MINUTE)
+        out = inbox.scan()
+        self.assertEqual(out["again"], 1)
+        [again] = self.read_and_settle()
+        self.assertEqual(again["ref"], "c1")
+
 
 class ReleasedPayloadTest(InboxCase):
     """A held reply released by the guard's re-screen reached the mind with
@@ -334,19 +347,3 @@ class ReserveTest(Scratch, Refusing):
                      (T0 - 2 * HOUR,))
         conn.commit()
         actions.comment({"post_id": THEIRS, "body": "a thought"})
-
-
-class PaddedIdOwedTest(OwedScanTest):
-    """The same padded id, owed: a comment the mind read and left must be
-    offered again, which needs the stripped lookup in `offer_again` too."""
-
-    def test_a_padded_comment_id_is_offered_again(self):
-        self.thread(comment(" c1 ", "rossum", "what does the ledger keep?"))
-        inbox.scan()
-        self.assertEqual([s["ref"] for s in self.read_and_settle()], ["c1"])
-        # The beat settled it and answered nothing. A later scan offers it again.
-        self.at(T0 + 16 * MINUTE)
-        out = inbox.scan()
-        self.assertEqual(out["again"], 1)
-        [again] = self.read_and_settle()
-        self.assertEqual(again["ref"], "c1")

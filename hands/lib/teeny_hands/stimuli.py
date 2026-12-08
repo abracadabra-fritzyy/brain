@@ -98,6 +98,12 @@ CREATE TABLE IF NOT EXISTS mind_notes (
 Json = dict[str, Any]
 
 
+#: Generation of the `_migrate` run below, recorded in the database's
+#: `PRAGMA user_version` (the shared `hands.db` file; no other hand uses
+#: it). A migrated inbox is never scanned again.
+_MIGRATION_VERSION = 1
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
     """Brings ids written before kind/ref were stripped up to the id the
     current code builds. The columns were always stored stripped, so the
@@ -106,12 +112,14 @@ def _migrate(conn: sqlite3.Connection) -> None:
     id lookup (has, again, add, the Moltbook inbox), and re-adding the
     same event would insert a second row. A row whose canonical id is
     already taken (the same event arrived twice, once padded and once
-    not) is left alone: the canonical row is the live one. Only writes
-    when a legacy row is there, so a clean inbox stays read-only."""
-    legacy = conn.execute(
-        "SELECT 1 FROM stimuli WHERE id <> surface || ':' || kind || ':' || ref LIMIT 1"
-    ).fetchone()
-    if legacy is None:
+    not) cannot be rewritten, so a pending one is settled instead: the
+    canonical row is the live one, and take() must not hand the same
+    event to the mind twice. Runs once, behind `user_version`: the first
+    db() call after the upgrade takes the write lock once, and later
+    calls return after one pragma read, so a clean inbox stays read-only
+    and an inbox with a skipped duplicate never keeps competing for the
+    write lock on every open."""
+    if conn.execute("PRAGMA user_version").fetchone()[0] >= _MIGRATION_VERSION:
         return
     with hand.transaction(conn):
         conn.execute(
@@ -120,6 +128,14 @@ def _migrate(conn: sqlite3.Connection) -> None:
             " AND NOT EXISTS (SELECT 1 FROM stimuli s2"
             " WHERE s2.id = stimuli.surface || ':' || stimuli.kind || ':' || stimuli.ref)"
         )
+        conn.execute(
+            "UPDATE stimuli SET status = 'done'"
+            " WHERE id <> surface || ':' || kind || ':' || ref"
+            " AND status = 'pending'"
+            " AND EXISTS (SELECT 1 FROM stimuli s2"
+            " WHERE s2.id = stimuli.surface || ':' || stimuli.kind || ':' || stimuli.ref)"
+        )
+        conn.execute(f"PRAGMA user_version = {_MIGRATION_VERSION}")
 
 
 def db():

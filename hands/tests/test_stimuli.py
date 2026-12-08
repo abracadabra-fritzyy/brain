@@ -64,8 +64,9 @@ class InboxTest(Scratch):
         # the columns were stored stripped, so a row stored under
         # "moltbook:comment: 42 " must still be found: has() sees it,
         # again() puts it back to pending, and re-adding the same event
-        # must not insert a second row.
-        conn = stimuli.db()
+        # must not insert a second row. The row is written straight into
+        # the database (hand.open_db, no migration), as a pre-upgrade row.
+        conn = hand.open_db(stimuli.SCHEMA)
         conn.execute(
             "INSERT INTO stimuli (id, surface, kind, ref, who, text, payload, at, status, updated_at)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -100,6 +101,60 @@ class InboxTest(Scratch):
         ids = [r[0] for r in conn.execute("SELECT id FROM stimuli ORDER BY id")]
         conn.close()
         self.assertEqual(ids, ["moltbook:comment: 42 ", "moltbook:comment:42"])
+
+    def test_the_migration_runs_once_and_leaves_later_legacy_rows_alone(self):
+        # The migration is recorded (PRAGMA user_version): a second db()
+        # call must not rescan or rewrite, so a legacy row written after
+        # the first run stays as it is. Both rows are written straight
+        # into the database (hand.open_db, no migration), as pre-upgrade
+        # rows would be.
+        conn = hand.open_db(stimuli.SCHEMA)
+        conn.execute(
+            "INSERT INTO stimuli (id, surface, kind, ref, who, text, payload, at, status, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("moltbook:comment: 42 ", "moltbook", "comment", "42", None, "owed",
+             "{}", T0, "done", T0),
+        )
+        conn.commit()
+        conn.close()
+        self.assertTrue(stimuli.has("moltbook", "comment", "42"))
+        conn = stimuli.db()
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 1)
+        conn.close()
+        conn = hand.open_db(stimuli.SCHEMA)
+        conn.execute(
+            "INSERT INTO stimuli (id, surface, kind, ref, who, text, payload, at, status, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("moltbook:comment: 43 ", "moltbook", "comment", "43", None, "owed",
+             "{}", T0, "done", T0),
+        )
+        conn.commit()
+        conn.close()
+        self.assertFalse(stimuli.has("moltbook", "comment", "43"))
+
+    def test_a_padded_row_whose_canonical_row_exists_is_settled_not_offered_twice(self):
+        # Both rows pending: the canonical row is the live one, so the
+        # padded row is settled by the migration and take() hands the same
+        # mention to the mind once, not twice. The rows are written
+        # straight into the database (hand.open_db, no migration), as
+        # pre-upgrade rows would be.
+        conn = hand.open_db(stimuli.SCHEMA)
+        conn.executemany(
+            "INSERT INTO stimuli (id, surface, kind, ref, who, text, payload, at, status, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [("moltbook:comment: 42 ", "moltbook", "comment", "42", None, "owed", "{}", T0, "pending", T0),
+             ("moltbook:comment:42", "moltbook", "comment", "42", None, "owed", "{}", T0, "pending", T0)],
+        )
+        conn.commit()
+        conn.close()
+        self.assertEqual(stimuli.counts()["pending"], 1)
+        got = stimuli.take(max_items=50, max_chars=100_000)["stimuli"]
+        self.assertEqual([s["ref"] for s in got], ["42"])
+        conn = stimuli.db()
+        rows = conn.execute("SELECT id, status FROM stimuli ORDER BY id").fetchall()
+        conn.close()
+        self.assertEqual([(r[0], r[1]) for r in rows],
+                         [("moltbook:comment: 42 ", "done"), ("moltbook:comment:42", "taken")])
 
     def test_the_health_check_is_a_surface(self):
         self.assertTrue(stimuli.add("health", "alarm", "outage:1", "your model is not answering"))
