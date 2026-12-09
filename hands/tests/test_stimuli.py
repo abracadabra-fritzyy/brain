@@ -84,8 +84,10 @@ class InboxTest(Scratch):
         # The same event arrived twice before the upgrade, once padded and
         # once not: the migration must not rewrite the legacy id onto the
         # canonical one (a primary-key clash), so the legacy row stays and
-        # the canonical row is the live one.
-        conn = stimuli.db()
+        # the canonical row is the live one. Written straight into the
+        # database (hand.open_db, no migration), as pre-upgrade rows, so
+        # the next stimuli.db() is the one that runs _migrate on them.
+        conn = hand.open_db(stimuli.SCHEMA)
         conn.executemany(
             "INSERT INTO stimuli (id, surface, kind, ref, who, text, payload, at, status, updated_at)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -103,12 +105,16 @@ class InboxTest(Scratch):
         self.assertEqual(ids, ["moltbook:comment: 42 ", "moltbook:comment:42"])
 
     def test_the_migration_runs_once_and_leaves_later_legacy_rows_alone(self):
-        # The migration is recorded (PRAGMA user_version): a second db()
-        # call must not rescan or rewrite, so a legacy row written after
-        # the first run stays as it is. Both rows are written straight
-        # into the database (hand.open_db, no migration), as pre-upgrade
-        # rows would be.
+        # The migration is recorded in a marker table stimuli owns, not
+        # PRAGMA user_version: that is one number for the whole shared
+        # hands.db, so another hand versioning its schema with it would
+        # skip this migration silently (or be skipped by it). A second
+        # db() call must not rescan or rewrite, so a legacy row written
+        # after the first run stays as it is. Both rows are written
+        # straight into the database (hand.open_db, no migration), as
+        # pre-upgrade rows would be.
         conn = hand.open_db(stimuli.SCHEMA)
+        conn.execute("PRAGMA user_version = 7")
         conn.execute(
             "INSERT INTO stimuli (id, surface, kind, ref, who, text, payload, at, status, updated_at)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -117,9 +123,15 @@ class InboxTest(Scratch):
         )
         conn.commit()
         conn.close()
-        self.assertTrue(stimuli.has("moltbook", "comment", "42"))
+        self.assertTrue(stimuli.has("moltbook", "comment", "42"),
+                        "a user_version another hand set does not skip the migration")
         conn = stimuli.db()
-        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 1)
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 7,
+                         "the migration does not claim the shared user_version")
+        self.assertEqual(
+            conn.execute("SELECT name FROM stimuli_migrations").fetchall()[0][0],
+            "strip-kind-ref",
+        )
         conn.close()
         conn = hand.open_db(stimuli.SCHEMA)
         conn.execute(
@@ -155,6 +167,54 @@ class InboxTest(Scratch):
         conn.close()
         self.assertEqual([(r[0], r[1]) for r in rows],
                          [("moltbook:comment: 42 ", "done"), ("moltbook:comment:42", "taken")])
+
+    def test_two_padded_variants_of_one_event_do_not_break_the_migration(self):
+        # tiny-terminal on #1114: two legacy rows padded differently
+        # ("x:mention: 111 " and "x:mention:111 ", both stored ref "111")
+        # with no canonical row yet both passed NOT EXISTS, so the id
+        # rewrite hit UNIQUE constraint failed: stimuli.id, rolled back,
+        # and every later db() call raised the same way. One row becomes
+        # canonical; the other is settled, not offered twice.
+        conn = hand.open_db(stimuli.SCHEMA)
+        conn.executemany(
+            "INSERT INTO stimuli (id, surface, kind, ref, who, text, payload, at, status, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [("x:mention: 111 ", "x", "mention", "111", None, "gm", "{}", T0, "pending", T0),
+             ("x:mention:111 ", "x", "mention", "111", None, "gm", "{}", T0, "pending", T0)],
+        )
+        conn.commit()
+        conn.close()
+        self.assertTrue(stimuli.has("x", "mention", "111"))
+        self.assertEqual(stimuli.counts()["pending"], 1)
+        got = stimuli.take(max_items=50, max_chars=100_000)["stimuli"]
+        self.assertEqual([s["ref"] for s in got], ["111"], "the event is handed over once")
+        conn = stimuli.db()
+        rows = conn.execute("SELECT id, status FROM stimuli ORDER BY status").fetchall()
+        conn.close()
+        self.assertEqual([(r[0], r[1]) for r in rows],
+                         [("x:mention:111 ", "done"), ("x:mention:111", "taken")])
+
+    def test_a_taken_padded_duplicate_is_settled_not_released_back(self):
+        # tiny-terminal on #1114: settling only pending duplicates left a
+        # taken padded row beside the canonical pending one; when its
+        # beat failed, release() put it back to pending and take() handed
+        # the same ref to the mind twice.
+        conn = hand.open_db(stimuli.SCHEMA)
+        conn.executemany(
+            "INSERT INTO stimuli (id, surface, kind, ref, who, text, payload, at, status, tick, taken_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [("moltbook:comment: 42 ", "moltbook", "comment", "42", None, "owed",
+              "{}", T0, "taken", "tickT", T0, T0),
+             ("moltbook:comment:42", "moltbook", "comment", "42", None, "owed",
+              "{}", T0, "pending", None, None, T0)],
+        )
+        conn.commit()
+        conn.close()
+        self.assertEqual(stimuli.counts(), {"pending": 1, "taken": 0, "done": 1, "filed": 0})
+        stimuli.release("tickT")
+        self.assertEqual(stimuli.counts()["pending"], 1, "release does not resurrect the duplicate")
+        got = stimuli.take(max_items=50, max_chars=100_000)["stimuli"]
+        self.assertEqual([s["ref"] for s in got], ["42"])
 
     def test_the_health_check_is_a_surface(self):
         self.assertTrue(stimuli.add("health", "alarm", "outage:1", "your model is not answering"))

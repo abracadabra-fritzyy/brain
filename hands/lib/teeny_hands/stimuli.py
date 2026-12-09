@@ -86,6 +86,10 @@ CREATE TABLE IF NOT EXISTS follow_ups (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS follow_ups_due ON follow_ups (status, due_at);
+CREATE TABLE IF NOT EXISTS stimuli_migrations (
+    name TEXT PRIMARY KEY,
+    at   REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS mind_notes (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     note       TEXT NOT NULL,
@@ -98,10 +102,12 @@ CREATE TABLE IF NOT EXISTS mind_notes (
 Json = dict[str, Any]
 
 
-#: Generation of the `_migrate` run below, recorded in the database's
-#: `PRAGMA user_version` (the shared `hands.db` file; no other hand uses
-#: it). A migrated inbox is never scanned again.
-_MIGRATION_VERSION = 1
+#: The `_migrate` run below, recorded as a row in `stimuli_migrations`, a
+#: table this hand owns. Not `PRAGMA user_version`: that is a single
+#: number for the whole shared `hands.db`, so a later hand versioning
+#: its own schema with it would skip this migration silently, or be
+#: skipped by it. A migrated inbox is never scanned again.
+_MIGRATION = "strip-kind-ref"
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -112,30 +118,42 @@ def _migrate(conn: sqlite3.Connection) -> None:
     id lookup (has, again, add, the Moltbook inbox), and re-adding the
     same event would insert a second row. A row whose canonical id is
     already taken (the same event arrived twice, once padded and once
-    not) cannot be rewritten, so a pending one is settled instead: the
+    not) cannot be rewritten, so a live one is settled instead: the
     canonical row is the live one, and take() must not hand the same
-    event to the mind twice. Runs once, behind `user_version`: the first
-    db() call after the upgrade takes the write lock once, and later
-    calls return after one pragma read, so a clean inbox stays read-only
-    and an inbox with a skipped duplicate never keeps competing for the
-    write lock on every open."""
-    if conn.execute("PRAGMA user_version").fetchone()[0] >= _MIGRATION_VERSION:
+    event to the mind twice — pending, or taken in a tick that may yet
+    fail and release it back. Two rows padded differently can also
+    share one canonical id with no canonical row yet (`x:mention: 111 `
+    and `x:mention:111 `): OR IGNORE lets the first rewrite win instead
+    of failing the whole migration on the primary key, and the settle
+    below takes whichever padded rows are left. Runs once, behind the
+    marker row: the first db() call after the upgrade takes the write
+    lock once, and later calls return after one marker read, so a clean
+    inbox stays read-only and an inbox with a skipped duplicate never
+    keeps competing for the write lock on every open."""
+    if conn.execute("SELECT 1 FROM stimuli_migrations WHERE name = ?", (_MIGRATION,)).fetchone():
         return
     with hand.transaction(conn):
+        # Another process may have migrated while this one waited for
+        # the write lock.
+        if conn.execute("SELECT 1 FROM stimuli_migrations WHERE name = ?", (_MIGRATION,)).fetchone():
+            return
         conn.execute(
-            "UPDATE stimuli SET id = surface || ':' || kind || ':' || ref"
+            "UPDATE OR IGNORE stimuli SET id = surface || ':' || kind || ':' || ref"
             " WHERE id <> surface || ':' || kind || ':' || ref"
             " AND NOT EXISTS (SELECT 1 FROM stimuli s2"
             " WHERE s2.id = stimuli.surface || ':' || stimuli.kind || ':' || stimuli.ref)"
         )
         conn.execute(
-            "UPDATE stimuli SET status = 'done'"
+            "UPDATE stimuli SET status = 'done', tick = NULL, taken_at = NULL"
             " WHERE id <> surface || ':' || kind || ':' || ref"
-            " AND status = 'pending'"
+            " AND status IN ('pending', 'taken')"
             " AND EXISTS (SELECT 1 FROM stimuli s2"
             " WHERE s2.id = stimuli.surface || ':' || stimuli.kind || ':' || stimuli.ref)"
         )
-        conn.execute(f"PRAGMA user_version = {_MIGRATION_VERSION}")
+        conn.execute(
+            "INSERT OR IGNORE INTO stimuli_migrations (name, at) VALUES (?, ?)",
+            (_MIGRATION, hand.now()),
+        )
 
 
 def db():
