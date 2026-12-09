@@ -634,6 +634,45 @@ class ReplyableTest(IngestBase):
         self.assertEqual(out["offered"], 0)
         self.assertEqual(self.statuses(), {"1": "unscreened"})
 
+    def test_a_skip_does_not_drop_a_row_enriched_while_it_was_checked(self):
+        # Regression: CodeRabbit on #1113 — the widened enrichment loop
+        # can add an own conversation root to a pending copy AFTER ingest
+        # judged it unreplyable but BEFORE the skip UPDATE runs: the
+        # UPDATE only guarded on status, so it skipped a now-replyable
+        # row for good. The skip must bind to the payload ingest checked,
+        # so an enriched row stays pending and the next run offers it.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('c1', 'post', 'my post', 1)")
+        conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                     " VALUES ('1', '7', 'user7', NULL, ?, ?, 'pending', 1, 1)",
+                     ("no tag here", json.dumps({"id": "1", "text": "no tag here", "quotedId": "901", "inReplyToId": "555"})))
+        real_replyable = mentions.replyable
+        enriched = {"did": False}
+
+        def replyable(conn2, text, conversation_id=None, post_id=None, post=None):
+            if not enriched["did"]:
+                enriched["did"] = True
+                # A v2 webhook copy lands while the row is being judged.
+                other = mentions._db()
+                try:
+                    fresh = {"id": "1", "text": "no tag here", "quotedId": "901",
+                             "inReplyToId": "555", "conversationId": "c1"}
+                    other.execute("UPDATE x_mentions SET post = ?, conversation_id = 'c1', updated_at = 2 WHERE id = '1'",
+                                  (json.dumps(fresh),))
+                finally:
+                    other.close()
+            return real_replyable(conn2, text, conversation_id, post_id, post)
+
+        mentions.replyable = replyable
+        self.addCleanup(setattr, mentions, "replyable", real_replyable)
+        self.x.route("GET", MENTIONS, page())
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 0)
+        self.assertEqual(self.statuses(), {"1": "pending"})
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 1)
+        self.assertEqual(self.statuses(), {"1": "offered"})
+
     def test_an_enriched_pending_mention_keeps_its_screened_text(self):
         # The enrichment used to replace the stored text wholesale, so a
         # `pending` row had to go back to `unscreened` for the new text to

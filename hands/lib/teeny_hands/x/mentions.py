@@ -463,8 +463,14 @@ def ingest(max_results: int | None = None, offer: bool = True, x: XApi | None = 
                         # it pending for the next run instead of skipping it
                         # for good; the reply gate reads it again first.
                         continue
-                    conn.execute("UPDATE x_mentions SET status = 'skipped', note = ?, updated_at = ? WHERE id = ? AND status = 'pending'",
-                                 (NOT_REPLYABLE, hand.now(), post["id"]))
+                    # Bound to the payload that was judged, not only to the
+                    # status: a copy that enriched the row while it was
+                    # being judged keeps it `pending` for the next run
+                    # instead of taking the old verdict (CodeRabbit on
+                    # #1113 — the widened enrichment loop can add an own
+                    # conversation root to a copy this pass just refused).
+                    conn.execute("UPDATE x_mentions SET status = 'skipped', note = ?, updated_at = ? WHERE id = ? AND status = 'pending' AND post = ?",
+                                 (NOT_REPLYABLE, hand.now(), post["id"], pending["post"]))
                     continue
                 try:
                     _offer(post)
