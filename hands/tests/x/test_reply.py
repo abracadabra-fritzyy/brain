@@ -652,6 +652,29 @@ class ReplyTargetGateTest(Replying):
         self.assertEqual(len(self.posted()), 1)
         self.assertEqual(self.reply_target_spend(), {self.today(): 10})
 
+    def test_a_parent_linked_answer_before_the_recording_time_is_warm(self):
+        # X published my post, the author answered a second later, and
+        # record_post stored the write's return time -- after the
+        # answer. The explicit parent link, not that local recording
+        # time, establishes the ordering, so the author is warm.
+        conn = hand.db()
+        conn.executescript(posting_rules.SCHEMA + mentions.SCHEMA)
+        posting_rules.record_post(conn, "mine-late", "post", "my post",
+                                  created_at=T0 - HOUR)
+        answered = dt.datetime.fromtimestamp(T0 - HOUR - 1, dt.timezone.utc)
+        conn.execute(
+            "INSERT INTO x_mentions (id, author_id, conversation_id,"
+            " created_at, text, post, status, seen_at, updated_at)"
+            " VALUES ('quick-answer', '42', NULL, ?, 'gm', ?, 'new', ?, ?)",
+            (answered.strftime("%a %b %d %H:%M:%S +0000 %Y"),
+             json.dumps({"inReplyToId": "mine-late"}), T0 - HOUR, T0 - HOUR))
+        conn.commit()
+        conn.close()
+        self.write_reply_target_spend({self.today(): 10})
+        self.cold("30")
+        self.assertEqual(publish.reply("30", {"text": "good to see you again"})["id"], "99")
+        self.assertEqual(self.reply_target_spend(), {self.today(): 10})
+
     def test_an_answer_with_an_unparsable_stamp_is_not_warm(self):
         # The parent names my post and the row was seen an hour ago,
         # but its created_at does not parse: ingestion time is not

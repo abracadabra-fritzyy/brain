@@ -52,7 +52,14 @@ spend file or a planted symlink there cannot move the budget, and no
 environment variable moves the counter either. A committed slot is
 refunded when the send definitively does not go out (the GIF cannot
 attach, or X answers a plain 4xx and the reply may be retried), so
-failed sends cannot eat the day's budget. Past the budget the refusal carries `rule: cold_reply_share` with `budget_reason: budget-spent`: a spent budget is a cap, so the x-replies runner leaves the mention offered for tomorrow (any other exit-2 refusal is marked skipped for good), and its `waiting()` pre-filter skips a cold mention once the budget is spent instead of spending a turn and the guard's judge on a certain refusal.
+failed sends do not eat the day's budget; the refund is best effort --
+if the refund write itself fails it is logged, the slot stays spent,
+and a retry can spend another. A thread root missing from both
+ledgers is resolved through X before classification; if that read
+fails, it falls back to the target's author, so an own-thread reply
+can spend a slot or be refused. If the warmth ledger cannot be read,
+the budget check is skipped and no slot is spent, even with the
+budget full; the cold-share cap still applies. Past the budget the refusal carries `rule: cold_reply_share` with `budget_reason: budget-spent`: a spent budget is a cap, so the x-replies runner leaves the mention offered for tomorrow (any other exit-2 refusal is marked skipped for good), and its `waiting()` pre-filter skips a cold mention once the budget is spent instead of spending a turn and the guard's judge on a certain refusal -- except a mention whose root is in neither ledger, which keeps its turn so the hand can resolve that root through X.
 
 The hand needs no rebuild schedule, since it reads the ledger at reply
 time. The probe's hourly rebuild is held for now: the box jail cannot

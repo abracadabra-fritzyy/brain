@@ -211,6 +211,26 @@ class ReplyTargetTest(unittest.TestCase):
         saved = json.loads(Path(self.warm_file).read_text())
         self.assertEqual(saved["warm"], [ALICE, BOB, DAVE])
 
+    def test_warm_counts_a_parent_linked_answer_before_the_recording_time(self):
+        # record_post stores when the write returned, which can be
+        # after a quick answer X already published; the parent link
+        # establishes ordering, so DAVE is warm (the hand's gate reads
+        # the same rule).
+        conn = sqlite3.connect(self.db)
+        conn.execute("INSERT INTO x_posts VALUES ('p-late','post','hi',NULL,NULL,'[]',?)",
+                     (self.now - 3600,))
+        conn.execute("INSERT INTO x_mentions VALUES ('m-late',?, 'dave',NULL,?, 'hi', ?,"
+                     " 'replied', NULL, NULL, ?, ?)",
+                     (DAVE, iso(self.now - 3601),
+                      json.dumps({"inReplyToId": "p-late"}),
+                      self.now - 3600, self.now - 3600))
+        conn.commit()
+        conn.close()
+        proc = self.warm()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        saved = json.loads(Path(self.warm_file).read_text())
+        self.assertEqual(saved["warm"], [ALICE, BOB, DAVE])
+
     def test_warm_without_records_exits_three_and_keeps_the_old_list(self):
         self.write_warm([ALICE])
         before = Path(self.warm_file).read_text()

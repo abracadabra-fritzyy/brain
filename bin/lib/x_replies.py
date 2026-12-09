@@ -390,6 +390,30 @@ def skip_reason(conn: Any, mention: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _root_unresolved(conn: Any, mention_id: str, row: Any, post: Any) -> bool:
+    """Whether the mention's thread root is in neither ledger.
+
+    Such a root may be my own post whose recording failed after it
+    went out: publish.reply resolves it through X and exempts the
+    reply, so waiting() must not defer the mention as cold/budgeted
+    before that correction can run. A root the mentions ledger knows
+    (with its author) is somebody else's and still defers; a root in
+    x_posts is mine and budgeted_reply already exempts it.
+    """
+    root = str((row["conversation_id"] if row else None)
+               or (post.get("conversationId") if isinstance(post, dict) else None) or "")
+    if not root or root == mention_id:
+        return False
+    try:
+        if conn.execute("SELECT 1 FROM x_posts WHERE id = ?", (root,)).fetchone():
+            return False
+        known = conn.execute(
+            "SELECT author_id FROM x_mentions WHERE id = ?", (root,)).fetchone()
+    except Exception:  # noqa: BLE001 - unreadable: let the hand decide
+        return True
+    return not (known and known[0])
+
+
 def waiting(limit: int = PER_RUN, skipped: list[Json] | None = None) -> list[Json]:
     """The mentions to answer this run: offered, unanswered, replyable, under
     a day old, from an author not yet answered PER_AUTHOR_PER_DAY times today,
@@ -400,7 +424,9 @@ def waiting(limit: int = PER_RUN, skipped: list[Json] | None = None) -> list[Jso
     The same holds once the day's cold-reply budget (#984) is spent: a
     mention in someone else's thread from an author who is not warm stays
     offered, so no turn (and no guard judge) is spent on a reply the hand
-    is certain to refuse as a cap.
+    is certain to refuse as a cap. A root in neither ledger is not
+    deferred either way: it may be my own unrecorded post, which the
+    hand resolves through X and exempts.
 
     A mention in someone else's thread that `skip_reason` turns down is marked
     skipped with that reason before any turn is drafted, and added to SKIPPED
@@ -451,11 +477,13 @@ def waiting(limit: int = PER_RUN, skipped: list[Json] | None = None) -> list[Jso
         if conv in seen or (who and by_author.get(who, 0) + taken.get(who, 0) >= PER_AUTHOR_PER_DAY):
             continue
         if cold_share_full and account.get("id") and row is not None and posting_rules.cold_reply(
-                conn, _post(row["post"]), account):
+                conn, _post(row["post"]), account) and not _root_unresolved(
+                conn, str(m["id"]), row, _post(row["post"])):
             continue  # left offered for tomorrow; do not spend a turn on a refusal
         if cold_budget_spent and account.get("id") and row is not None and isinstance(
                 _post(row["post"]), dict) and posting_rules.budgeted_reply(
-                conn, _post(row["post"]), account) and reply_target.is_warm(
+                conn, _post(row["post"]), account) and not _root_unresolved(
+                conn, str(m["id"]), row, _post(row["post"])) and reply_target.is_warm(
                 conn, str(row["author_id"] or "")) is False:
             # The gate would refuse this as a spent cap (a warm author,
             # or one whose warmth cannot be read, keeps its turn and the

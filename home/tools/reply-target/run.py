@@ -393,14 +393,15 @@ def read_warm_authors(db: Path, days: int, now: float) -> tuple[set[str], int, s
         warm: set[str] = set()
         for post_id, kind, created_at, in_reply_to in rows:
             at = float(created_at)
-            # An answer naming this post or reply as its parent, written
-            # after it went out and inside the window. When the author
-            # wrote it (created_at), never seen_at; an unparsable stamp
-            # is not evidence of warmth.
+            # An answer naming this post or reply as its parent, inside
+            # the window. The parent link itself establishes ordering:
+            # my post's created_at is when record_post's write returned,
+            # which can be after X published it and a quick answer to
+            # it, so the answer is not compared with that local
+            # recording time. When the author wrote it (created_at),
+            # never seen_at; an unparsable stamp is not evidence.
             for author_id, when in by_parent.get(str(post_id), ()):
-                if (when is not None
-                        and (at < when if kind == "reply" else at <= when)
-                        and since <= when < now):
+                if when is not None and since <= when < now:
                     warm.add(author_id)
             if kind == "reply":
                 if not in_reply_to:

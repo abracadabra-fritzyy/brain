@@ -163,11 +163,14 @@ def _is_warm(conn: sqlite3.Connection, author: str, now: float) -> bool | None:
                 _epoch(row[2]), _parent_id(row[3])) for row in mentions]
     for post_id, kind, created_at, in_reply_to in mine:
         at = float(created_at)
-        # An answer naming this post or reply as its parent, written
-        # after it went out (a reply's answer strictly after, as in
-        # the conversation rule below) and inside the window.
+        # An answer naming this post or reply as its parent, inside
+        # the window. The parent link itself establishes ordering:
+        # created_at here is when record_post's write returned, which
+        # can be after X published the post and a quick answer to it,
+        # so comparing the answer with that local recording time
+        # would reject a genuine answer. The stamp must still parse
+        # and fall inside the window.
         if any(parent == str(post_id) and when is not None
-               and (at < when if kind == "reply" else at <= when)
                and since <= when < now
                for _id, _conv, when, parent in answers):
             return True
