@@ -56,19 +56,25 @@ files (tests). The tool is stdlib only and runs with `python3 -I`.
 
 `hands/x reply` enforces the same budget before a cold reply goes out,
 but the deciding check lives in the hand library
-(hands/lib/teeny_hands/x/reply_target.py, same files and spend format):
-nothing under home/ may run with the hand's environment or file access,
-so the hand never executes this script. This tool's `check` remains the
-boxed/manual probe of the same rules; `warm` is what rebuilds the list.
+(hands/lib/teeny_hands/x/reply_target.py): nothing under home/ may run
+with the hand's environment or file access, so the hand never executes
+this script. The hand reads warmth from the outcome ledger itself and
+keeps the day's spend in a hands.db table -- never from the files
+below, which live under state/home/work/, writable by my mind and
+every boxed tool, so a forged warm list or a reset spend file there
+cannot move the hand's budget, and no environment variable moves its
+counter. This tool's `check` remains the boxed/manual probe of the
+same rules over its own files; `warm` rebuilds the probe's list. A
+`check --commit` here spends only the probe's counter, not the hand's.
 
-Two honest limits, see the PR body: the box jail cannot read
+One honest limit, see the PR body: the box jail cannot read
 state/hands.db, so there is no hourly boxed `warm` in brain/cron.toml
 yet — the job is held until the operator gives the tool a read route
-(a broker lookup, or an unboxed export into state/home/work/). Until
-then the list is rebuilt by hand (`warm --source <hands.db>`, which
-writes state/home/work/ where the hand reads it), and a missing or
-stale list falls back to the hand's cold_reply_share cap instead of
-refusing every cold reply.
+(a broker lookup, or an unboxed export into state/home/work/). The
+hand needs no rebuild: it reads the ledger at reply time. Until the
+read route exists the probe's list is rebuilt by hand
+(`warm --source <hands.db>`), and a missing or stale probe list
+answers cold-share-fallback instead of refusing.
 The cron line, when the read route exists, is
 `bin/box reply-target warm days=30 json`: cron policy only runs
 scripts under bin/, so the issue's literal `home/tools/...` command
@@ -77,6 +83,7 @@ a dash, so the flags take their word form (`days=30`, `json`).
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import fcntl
 import json
@@ -85,6 +92,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -128,8 +136,8 @@ def work_dir() -> Path:
     Boxed, TEENY_CLI is <state/home>/bin/teeny and work/ sits beside
     bin/. By hand (the manual rebuild docs/x.md describes, from the
     checkout root) neither that nor REPLY_TARGET_HOME is set, so the
-    default is the checkout's state/home/work -- where the hand reads
-    the list -- never <cwd>/work. TEENY_STATE names the state dir,
+    default is the checkout's state/home/work -- where the probe
+    reads the list -- never <cwd>/work. TEENY_STATE names the state dir,
     TEENY_ROOT the checkout root.
     """
     override = os.environ.get("REPLY_TARGET_HOME")
@@ -270,14 +278,25 @@ def _id_arg(args: dict, name: str) -> str:
 
 
 def _atomic_write(path: Path, text: str) -> None:
-    """Write via a temp file in the same directory, then rename."""
+    """Write via a temp file in the same directory, then rename.
+
+    The temp file is created O_EXCL with an unpredictable name
+    (tempfile.mkstemp): state/home/work/ is writable by my mind and
+    every boxed tool, so a predictable name could be pre-planted as a
+    symlink and this write would follow it.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
-    with open(tmp, "w", encoding="utf-8") as handle:
-        handle.write(text)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.tmp-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 # --- the outcome records -------------------------------------------------------------------------------------

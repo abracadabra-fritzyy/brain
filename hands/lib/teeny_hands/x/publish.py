@@ -400,22 +400,24 @@ def _check_reply_target(conn: sqlite3.Connection, target: Mapping[str, Any],
     home/tools/reply-target/run.py: nothing under home/ may run with this
     hand's environment or file access. A dry run only probes and spends
     nothing; a live reply commits one slot before X is called, and the
-    caller refunds it when the send definitively does not go out. A
-    missing or stale warm list falls back to the cold_reply_share cap
-    checked just before this gate, until an automatic rebuild exists.
+    caller refunds it when the send definitively does not go out. Who is
+    warm and the day's spend both come from this ledger (x_posts,
+    x_mentions, x_cold_reply_spend), never from a file under
+    state/home/work/ that my mind or a boxed tool can rewrite, and no
+    environment variable moves them.
     """
     return reply_target.check(
-        str(target.get("authorId") or ""), _root_author(conn, target),
+        conn, str(target.get("authorId") or ""), _root_author(conn, target),
         str(account.get("id") or ""), commit=commit)
 
 
-def _refund_reply_target(gate: Mapping[str, Any] | None) -> None:
+def _refund_reply_target(conn: sqlite3.Connection, gate: Mapping[str, Any] | None) -> None:
     """Give a committed cold slot back; a failed refund is logged, never
     raised over the send error that caused it."""
     if not gate or not gate.get("spent"):
         return
     try:
-        reply_target.refund(str(gate["day"]))
+        reply_target.refund(conn, str(gate["day"]))
     except Exception as exc:  # noqa: BLE001
         print(f"hands/x: could not refund the cold-reply slot: {type(exc).__name__}",
               file=sys.stderr)
@@ -500,7 +502,7 @@ def reply(to: str, body: Any, x: XApi | None = None, *, approved: bool = False) 
         except Exception:
             # Nothing was sent and no claim stands: the committed cold
             # slot goes back, or a retry would spend a second one.
-            _refund_reply_target(gate)
+            _refund_reply_target(conn, gate)
             raise
         try:
             reply_id = x.create_post(text, reply_to=to, media_ids=media_ids)
@@ -509,7 +511,7 @@ def reply(to: str, body: Any, x: XApi | None = None, *, approved: bool = False) 
                 # It may have gone out: the slot stays spent.
                 rules.note_reply_in_doubt(conn, to, str(error))
             elif error.status == 403:
-                _refund_reply_target(gate)
+                _refund_reply_target(conn, gate)
                 # X refuses this post, and will again: keep the claim, marked,
                 # so a retry is refused here instead of probing X.
                 rules.note_reply_refused(conn, to, str(error))
@@ -525,7 +527,7 @@ def reply(to: str, body: Any, x: XApi | None = None, *, approved: bool = False) 
                 # the slot too, so repeated 4xx sends cannot eat the
                 # day's cold budget with no reply out.
                 rules.release_reply(conn, to)
-                _refund_reply_target(gate)
+                _refund_reply_target(conn, gate)
             raise
         # The reply is out: say so before anything else can fail or stop, so
         # nothing from here on can ever answer this post a second time. If

@@ -373,10 +373,11 @@ class ReplyTargetTest(unittest.TestCase):
         out = json.loads(proc.stdout)
         self.assertFalse(out["ok"])
 
-    def test_warm_by_hand_writes_where_the_hand_reads(self):
+    def test_warm_by_hand_writes_to_state_home_work(self):
         # The manual rebuild docs/x.md describes, from the checkout root
         # with no REPLY_TARGET_HOME / TEENY_CLI: the list must land in
-        # state/home/work, where the hand reads it, not <cwd>/work.
+        # state/home/work, where the probe reads it, not <cwd>/work.
+        # (The hand itself reads the ledger, never this file.)
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                "TEENY_ROOT": str(self.dir)}
         proc = subprocess.run(

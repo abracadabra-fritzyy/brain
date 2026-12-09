@@ -1,15 +1,31 @@
 """The cold-reply budget (#984), decided inside the hand.
 
-`home/tools/reply-target/run.py warm` rebuilds the warm list (accounts
-that answered back in the last 30 days) into
-state/home/work/reply-target-warm.json, boxed, with no key. The check
-that decides whether a cold reply may go out lives here, under the same
-freeze as the hand that sends: nothing under home/ runs with the hand's
-environment or file access, so a later home/-only edit can never reach
-secrets/ or state/ through this gate (home/README.md's promise).
+The check that decides whether a cold reply may go out lives here, under
+the same freeze as the hand that sends: nothing under home/ runs with
+the hand's environment or file access, so a later home/-only edit can
+never reach secrets/ or state/ through this gate (home/README.md's
+promise). `home/tools/reply-target/run.py` remains the boxed/manual
+probe of the same rules over exported files; the hand never reads those
+files, and no environment variable moves where this gate looks: my mind
+runs `hands/x reply` from its own shell, so an override there would let
+every cold reply start from an empty counter.
 
-The rules mirror the tool's `check` (the same files, the same spend
-format, so the boxed tool and the hand agree):
+Both inputs come from state/hands.db, which only code writes -- never
+from state/home/work/, which my mind and every bin/box tool can write:
+
+- who is warm is read from the outcome ledger the hand already queries
+  (x_posts + x_mentions, the same tables bin/lib/evolve_reach.py counts
+  the `answered` measure from): an author who answered one of my posts
+  or replies in the last 30 days. A forged reply-target-warm.json
+  listing the target's author therefore buys nothing, and no rebuild
+  schedule is needed for the list to stay fresh.
+- the day's cold spend is a row in x_cold_reply_spend, committed in a
+  transaction under the replying lock publish.py already holds. There
+  is no spend file, lock file or temp file for a planted symlink in
+  state/home/work/ to redirect into the ledger, and rewriting a JSON
+  counter cannot reset the day.
+
+The rules:
 
 - an own-thread reply (the thread root is mine) is always allowed and
   never counted -- publish.py only calls this on cold replies, so this
@@ -17,13 +33,10 @@ format, so the boxed tool and the hand agree):
 - a warm author is allowed and does not count;
 - a cold reply is allowed while the UTC day's cold spend is under the
   budget (10 by default); `commit` records the spend before X is
-  called, under a file lock, so the budget is never exceeded;
-- a missing, corrupt or over-24h-old warm list falls back to the
-  hand's `cold_reply_share` cap, which publish.py has already checked:
-  nothing rebuilds the list on a schedule yet (the box cannot read the
-  outcome records), so refusing every cold reply on a stale list would
-  stop cold replies 24h after every manual rebuild. No budget slot is
-  spent on the fallback, because no warm/cold call could be made.
+  called, so the budget is never exceeded;
+- if the ledger cannot be read at all, the hand's `cold_reply_share`
+  cap, which publish.py has already checked, governs and no slot is
+  spent: a broken ledger is not evidence that this author is cold.
 
 A spend committed here is refunded by publish.py when the send
 definitively does not go out (media attach fails, or X answers a plain
@@ -31,41 +44,30 @@ definitively does not go out (media attach fails, or X answers a plain
 sends must not eat the day's budget. An in-doubt send keeps its slot.
 
 The clock is the hand's (`hand.now`), so the budget day is the same UTC
-day the reply caps count. REPLY_TARGET_WARM_FILE and
-REPLY_TARGET_SPEND_FILE override the state files (tests).
+day the reply caps count.
 """
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
-import fcntl
-import json
-import os
 import re
-from pathlib import Path
+import sqlite3
 from typing import Any
 
 from .. import hand
 
 DEFAULT_COLD_BUDGET = 10
-STALE_AFTER_SECS = 24 * 3600
+WARM_DAYS = 30
 KEEP_DAYS = 14
 _X_ID = re.compile(r"[0-9]+$")
-_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
-
-def _work() -> Path:
-    return hand.state_dir() / "home" / "work"
-
-
-def warm_path() -> Path:
-    override = os.environ.get("REPLY_TARGET_WARM_FILE")
-    return Path(override) if override else _work() / "reply-target-warm.json"
-
-
-def spend_path() -> Path:
-    override = os.environ.get("REPLY_TARGET_SPEND_FILE")
-    return Path(override) if override else _work() / "reply-target-spend.json"
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS x_cold_reply_spend (
+    day  TEXT PRIMARY KEY,
+    used INTEGER NOT NULL CHECK (used >= 0)
+);
+"""
 
 
 def _epoch(value: Any) -> float | None:
@@ -84,55 +86,65 @@ def _epoch(value: Any) -> float | None:
     return None
 
 
-def _load_warm(now: float) -> set[str] | None:
-    """The warm ids when the list is present, well-formed and fresh."""
+def _is_warm(conn: sqlite3.Connection, author: str, now: float) -> bool | None:
+    """Whether AUTHOR answered one of my posts or replies in the last
+    WARM_DAYS, from the ledger; None when the ledger cannot be read.
+
+    Mirrors home/tools/reply-target/run.py's read_warm_authors (and so
+    bin/lib/evolve_reach.py), scoped to this one author: a post's warm
+    authors are the accounts in its conversation's mentions after it
+    went out; a reply's warm author is the account it answered, when
+    that account answered again in the same conversation after my
+    reply. A thread's first post counts as one of my posts.
+    """
+    since = now - WARM_DAYS * 86400.0
     try:
-        with open(warm_path(), encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        mentions = conn.execute(
+            "SELECT id, conversation_id, created_at, seen_at FROM x_mentions"
+            " WHERE author_id = ?", (author,)).fetchall()
+        mine = conn.execute(
+            "SELECT id, kind, created_at, in_reply_to FROM x_posts"
+            " WHERE created_at >= ? AND created_at < ?"
+            " AND kind IN ('post', 'quote', 'reply', 'thread')",
+            (since, now)).fetchall()
+    except sqlite3.Error:
         return None
-    if not isinstance(data, dict):
-        return None
-    built_at = _epoch(data.get("built_at"))
-    if built_at is None or now - built_at > STALE_AFTER_SECS or built_at > now + 60:
-        return None
-    warm = data.get("warm")
-    if not isinstance(warm, list) or any(
-            not isinstance(w, str) or not _X_ID.fullmatch(w) for w in warm):
-        return None
-    return set(warm)
+    by_id = {str(row[0]): row for row in mentions}
+    for post_id, kind, created_at, in_reply_to in mine:
+        at = float(created_at)
+        if kind == "reply":
+            if not in_reply_to:
+                continue
+            target = by_id.get(str(in_reply_to))
+            if target is None or target[1] is None:
+                continue  # my reply answered someone else, or unplaceable
+            conv = str(target[1])
+            if any(str(row[0]) != str(in_reply_to)
+                   and row[1] is not None and str(row[1]) == conv
+                   and isinstance(row[3], (int, float))
+                   and at < float(row[3]) < now
+                   for row in mentions):
+                return True
+        else:
+            for row in mentions:
+                if row[1] is None or str(row[1]) != str(post_id):
+                    continue
+                when = _epoch(row[2])
+                if when is None and isinstance(row[3], (int, float)):
+                    when = float(row[3])
+                if when is not None and at <= when < now:
+                    return True
+    return False
 
 
-def _load_spend(path: Path) -> dict[str, int]:
+def _used(conn: sqlite3.Connection, day: str) -> int:
     try:
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return {}
-    days = data.get("days") if isinstance(data, dict) else None
-    if not isinstance(days, dict):
-        return {}
-    return {
-        day: count for day, count in days.items()
-        if isinstance(day, str) and _DAY.fullmatch(day)
-        and isinstance(count, int) and not isinstance(count, bool) and count >= 0
-    }
-
-
-def _prune(days: dict[str, int], today: str) -> dict[str, int]:
-    cutoff = (dt.datetime.strptime(today, "%Y-%m-%d").date()
-              - dt.timedelta(days=KEEP_DAYS)).isoformat()
-    return {day: count for day, count in days.items() if day >= cutoff}
-
-
-def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
-    with open(tmp, "w", encoding="utf-8") as handle:
-        handle.write(text)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
+        row = conn.execute(
+            "SELECT used FROM x_cold_reply_spend WHERE day = ?",
+            (day,)).fetchone()
+    except sqlite3.Error:
+        return 0  # no counter table yet: nothing has been spent
+    return int(row[0]) if row else 0
 
 
 def _today(now: float) -> str:
@@ -148,8 +160,8 @@ def _refused(reason: str, used: int, budget: int) -> hand.Refused:
     )
 
 
-def check(author: str, root_author: str, me: str, *, commit: bool,
-          budget: int = DEFAULT_COLD_BUDGET) -> dict[str, Any]:
+def check(conn: sqlite3.Connection, author: str, root_author: str, me: str,
+          *, commit: bool, budget: int = DEFAULT_COLD_BUDGET) -> dict[str, Any]:
     """Whether one cold reply may go out; raises Refused when it may not.
 
     Returns {reason, cold_used, cold_budget, day, spent}: `spent` says a
@@ -167,64 +179,58 @@ def check(author: str, root_author: str, me: str, *, commit: bool,
             )
     now = hand.now()
     day = _today(now)
-    used = _load_spend(spend_path()).get(day, 0)
+    used = _used(conn, day)
     answer = {"cold_used": used, "cold_budget": budget, "day": day,
               "spent": False}
     if root_author == me:
         return {**answer, "reason": "own-thread"}
-    warm = _load_warm(now)
+    warm = _is_warm(conn, author, now)
     if warm is None:
-        # No fresh list and nothing rebuilds it on a schedule yet: the
-        # cold_reply_share cap publish.py already checked governs, and
-        # no slot is spent on a call that could not be made.
+        # The ledger cannot be read: the cold_reply_share cap
+        # publish.py already checked governs, and no slot is spent on
+        # a warm/cold call that could not be made.
         return {**answer, "reason": "cold-share-fallback"}
-    if author in warm:
+    if warm:
         return {**answer, "reason": "warm"}
+    if budget <= 0:
+        raise _refused("budget-spent", used, budget)
     if not commit:
         if used >= budget:
             raise _refused("budget-spent", used, budget)
         return {**answer, "reason": "cold-budget"}
-    path = spend_path()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        lock_handle = open(path.with_name(path.name + ".lock"), "a+")
-    except OSError:
+        conn.execute(SCHEMA)
+        with (contextlib.nullcontext() if conn.in_transaction
+              else hand.transaction(conn)):
+            cursor = conn.execute(
+                "INSERT INTO x_cold_reply_spend (day, used) VALUES (?, 1)"
+                " ON CONFLICT(day) DO UPDATE SET used = used + 1"
+                " WHERE used < ?", (day, budget))
+            if cursor.rowcount == 0:
+                raise _refused("budget-spent", _used(conn, day), budget)
+            cutoff = (dt.datetime.strptime(day, "%Y-%m-%d").date()
+                      - dt.timedelta(days=KEEP_DAYS)).isoformat()
+            conn.execute(
+                "DELETE FROM x_cold_reply_spend WHERE day < ?", (cutoff,))
+            used = _used(conn, day)
+    except sqlite3.Error:
+        # A cold reply is never allowed when its spend could not be
+        # recorded.
         raise _refused("spend-unwritable", used, budget) from None
-    try:
-        fcntl.flock(lock_handle, fcntl.LOCK_EX)
-        days = _load_spend(path)
-        used = days.get(day, 0)
-        if used >= budget:
-            raise _refused("budget-spent", used, budget)
-        days[day] = used + 1
-        try:
-            _atomic_write(path, json.dumps({"days": _prune(days, day)}))
-        except OSError:
-            # A cold reply is never allowed when its spend could not be
-            # recorded.
-            raise _refused("spend-unwritable", used, budget) from None
-        return {**answer, "reason": "cold-budget", "cold_used": used + 1,
-                "spent": True}
-    finally:
-        fcntl.flock(lock_handle, fcntl.LOCK_UN)
-        lock_handle.close()
+    return {**answer, "reason": "cold-budget", "cold_used": used,
+            "spent": True}
 
 
-def refund(day: str) -> None:
-    """Give back one committed slot for `day`, under the spend lock.
+def refund(conn: sqlite3.Connection, day: str) -> None:
+    """Give back one committed slot for `day`, in the counter table.
 
     Called when a send definitively did not go out. Best effort is the
-    caller's call: this raises OSError when the counter cannot be
+    caller's call: this raises sqlite3.Error when the counter cannot be
     written, and publish.py logs rather than masking the send's error.
     """
-    path = spend_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path.with_name(path.name + ".lock"), "a+") as lock_handle:
-        fcntl.flock(lock_handle, fcntl.LOCK_EX)
-        try:
-            days = _load_spend(path)
-            if days.get(day, 0) > 0:
-                days[day] -= 1
-                _atomic_write(path, json.dumps({"days": _prune(days, day)}))
-        finally:
-            fcntl.flock(lock_handle, fcntl.LOCK_UN)
+    conn.execute(SCHEMA)
+    with (contextlib.nullcontext() if conn.in_transaction
+          else hand.transaction(conn)):
+        conn.execute(
+            "UPDATE x_cold_reply_spend SET used = used - 1"
+            " WHERE day = ? AND used > 0", (day,))

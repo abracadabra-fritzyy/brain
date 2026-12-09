@@ -34,25 +34,30 @@ outcome records and writes it to `state/home/work/reply-target-warm.json`;
 `check` answers whether one reply may go out: it allows own-thread replies
 and warm authors, and allows a cold reply while the day's cold spend is
 under the cold budget — 10 a UTC day by default — recording the spend when
-`--commit` is passed. The spend lives in
+`--commit` is passed. The probe's spend lives in
 `state/home/work/reply-target-spend.json`, one count per UTC day, days
 older than 14 pruned.
 
 No prompt line calls `check`: the speaking agents that carry CONTEXT.md
 have no tools, so `hands/x reply` enforces the budget before a cold reply
 goes out — that is where it is enforced. The deciding check lives in the
-hand library (`hands/lib/teeny_hands/x/reply_target.py`, the same files
-and spend format as the tool's `check`), never by running the home/ tool
-from the hand: nothing under `home/` runs with a key or the hand's file
-access. A committed slot is refunded when the send definitively does not
-go out (the GIF cannot attach, or X answers a plain 4xx and the reply may
-be retried), so failed sends cannot eat the day's budget.
+hand library (`hands/lib/teeny_hands/x/reply_target.py`), never by
+running the home/ tool from the hand: nothing under `home/` runs with a
+key or the hand's file access. The hand reads warmth from the outcome
+ledger itself (`x_posts` + `x_mentions` in `state/hands.db`) and keeps
+the day's spend in a table there (`x_cold_reply_spend`), under the
+replying lock. It never reads the probe's files: `state/home/work/` is
+writable by my mind and every boxed tool, so a forged warm list, a reset
+spend file or a planted symlink there cannot move the budget, and no
+environment variable moves the counter either. A committed slot is
+refunded when the send definitively does not go out (the GIF cannot
+attach, or X answers a plain 4xx and the reply may be retried), so
+failed sends cannot eat the day's budget.
 
-The hourly rebuild is held for now: the box jail cannot read the outcome
-records in `state/hands.db`, so there is no `reply-target-warm` job in
-`brain/cron.toml` until the operator gives the tool a read route (a
-broker lookup, or an unboxed export into `state/home/work/`). Until then
-the list is rebuilt by hand with `warm --source <hands.db>` (which writes
-`state/home/work/`, where the hand reads it), and a missing, corrupt or
-over-24h-old list falls back to the existing `cold_reply_share` cap
-instead of refusing every cold reply until the next rebuild.
+The hand needs no rebuild schedule, since it reads the ledger at reply
+time. The probe's hourly rebuild is held for now: the box jail cannot
+read the outcome records in `state/hands.db`, so there is no
+`reply-target-warm` job in `brain/cron.toml` until the operator gives
+the tool a read route (a broker lookup, or an unboxed export into
+`state/home/work/`). Until then the probe's list is rebuilt by hand with
+`warm --source <hands.db>`.
