@@ -197,6 +197,34 @@ class DeclineTest(InboxCase):
         row = owed_rows()[" c1 "]
         self.assertEqual((row["status"], row["reason"]), ("declined", "spam"))
 
+    def test_a_comment_already_answered_is_not_declined_through_its_padded_row(self):
+        # The exact row is answered and a padded duplicate still waits:
+        # padded variants are the same comment, so this is settled, as on
+        # main, not a decline of the duplicate.
+        conn = rules.db()
+        conn.execute("UPDATE moltbook_owed SET status = 'answered', answer_id = 'a1' WHERE comment_id = 'c1'")
+        conn.execute("INSERT INTO moltbook_owed (comment_id, post_id, depth, said_at, seen_at, status)"
+                     " VALUES (' c1 ', 'own1', 1, ?, ?, 'waiting')", (T0, T0))
+        conn.commit()
+        with self.assertRaises(hand.Refused) as caught:
+            owed.decline({"comment_id": "c1", "reason": "spam"})
+        self.assertEqual(caught.exception.detail.get("rule"), "settled")
+        self.assertEqual(caught.exception.detail.get("status"), "answered")
+        rows = owed_rows()
+        self.assertEqual((rows["c1"]["status"], rows["c1"]["answer_id"]), ("answered", "a1"))
+        self.assertEqual(rows[" c1 "]["status"], "waiting")
+
+    def test_an_exact_row_already_settled_is_not_declined_through_its_padded_row(self):
+        conn = rules.db()
+        conn.execute("UPDATE moltbook_owed SET status = 'declined', reason = 'spam' WHERE comment_id = 'c1'")
+        conn.execute("INSERT INTO moltbook_owed (comment_id, post_id, depth, said_at, seen_at, status)"
+                     " VALUES (' c1 ', 'own1', 1, ?, ?, 'waiting')", (T0, T0))
+        conn.commit()
+        with self.assertRaises(hand.Refused) as caught:
+            owed.decline({"comment_id": "c1", "reason": "crypto"})
+        self.assertEqual(caught.exception.detail.get("status"), "declined")
+        self.assertEqual(owed_rows()[" c1 "]["status"], "waiting")
+
     def test_a_row_settled_between_the_check_and_the_update_is_not_declined(self):
         # answered() lands after decline read the row as waiting but before
         # its UPDATE writes: the update must not overwrite the settled row.
@@ -274,6 +302,41 @@ class AnsweredThroughTheHandTest(Scratch):
         actions.comment({"post_id": OWN, "parent_id": C1, "body": "an answer"})
         row = owed_rows()[C1]
         self.assertEqual((row["status"], row["answer_id"], row["settled_at"]), ("answered", "ans1", T0))
+
+    def test_an_answer_the_hand_sends_settles_a_padded_row(self):
+        # A row stored with padding (kept before track() normalised ids):
+        # the hand answers by the stripped parent id, so the reserve check
+        # must see the row and the answer must settle it, or the scan
+        # keeps offering a comment that is already answered.
+        conn = rules.db()
+        conn.execute("INSERT INTO moltbook_posts (post_id, at, submolt, title, status) VALUES (?, ?, 'general', 't', 'posted')",
+                     (OWN, T0 - HOUR))
+        owed.track(conn, C1, OWN, None, "rossum", 1, T0 - 10 * MINUTE)
+        conn.execute("UPDATE moltbook_owed SET comment_id = ? WHERE comment_id = ?", (f" {C1} ", C1))
+        conn.commit()
+        self.assertEqual(owed.status(conn, C1), "waiting")
+        self.a_post(OWN, author="teenydroid", comments=[{"id": C1, "author": {"name": "rossum"}, "content": "q?"}])
+        self.created("comment", "ans1", path=f"/posts/{OWN}/comments")
+        actions.comment({"post_id": OWN, "parent_id": C1, "body": "an answer"})
+        row = owed_rows()[f" {C1} "]
+        self.assertEqual((row["status"], row["answer_id"], row["settled_at"]), ("answered", "ans1", T0))
+
+
+class PaddedIdTest(Scratch):
+    def test_track_normalises_a_padded_id_and_never_duplicates_it(self):
+        conn = rules.db()
+        owed.track(conn, " c9 ", OWN, None, "rossum", 1, T0 - 10 * MINUTE)
+        owed.track(conn, "c9", OWN, None, "rossum", 1, T0 - 10 * MINUTE)
+        owed.track(conn, " c9 ", OWN, None, "rossum", 1, T0 - 10 * MINUTE)
+        self.assertEqual(sorted(owed_rows()), ["c9"])
+        # The scan still speaks in the id Moltbook gave it, padding and
+        # all: held/offered/released by that id land on the one row.
+        owed.held(conn, " c9 ")
+        self.assertEqual(owed_rows()["c9"]["status"], "held")
+        owed.released(conn, " c9 ")
+        row = owed_rows()["c9"]
+        self.assertEqual((row["status"], row["offered"]), ("waiting", 1))
+        self.assertEqual(owed.status(conn, " c9 "), "waiting")
 
 
 class ReserveTest(Scratch, Refusing):

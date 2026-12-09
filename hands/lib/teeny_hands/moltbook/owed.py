@@ -63,61 +63,91 @@ def epoch(value: Any) -> float | None:
         return None
 
 
+def _matching(conn: sqlite3.Connection, cid: str) -> list[tuple[str, str]]:
+    """Every owed row for one comment, as (stored id, status), the exact
+    id first. Moltbook's id may arrive padded (\" c1 \") while the mind and
+    the hand answer and decline by the stripped ref, and rows kept before
+    `track` normalised ids may still carry the padding: variants that
+    strip to the same id are the same comment, resolved here once so
+    `status`, `answered` and `decline` agree. The SQL narrows first (the
+    table only grows); the exact `.strip()` check then decides, since
+    SQLite's trim knows fewer spaces than Python's."""
+    cid = cid.strip()
+    rows = [(r["comment_id"], r["status"]) for r in conn.execute(
+        "SELECT comment_id, status FROM moltbook_owed"
+        " WHERE comment_id = ? OR trim(comment_id, ' ' || char(9, 10, 11, 12, 13)) = ?",
+        (cid, cid),
+    )]
+    rows = [row for row in rows if str(row[0]).strip() == cid]
+    rows.sort(key=lambda row: row[0] != cid)
+    return rows
+
+
 def track(conn: sqlite3.Connection, cid: str, post_id: str, parent_id: str | None, author: str | None,
           depth: int, said_at: float | None = None) -> None:
     """Records a comment said to Teeny on its own post, once. One at
     Moltbook's last drawn level is declined at once: an answer there is
-    never seen."""
+    never seen. The id is stored stripped, and a padded duplicate kept
+    from before counts as the same comment, never a second row."""
     now = hand.now()
     deep = depth >= rules.MAX_REPLY_DEPTH
     with hand.transaction(conn):
+        if _matching(conn, cid):
+            return
         conn.execute(
             "INSERT OR IGNORE INTO moltbook_owed (comment_id, post_id, parent_id, author, depth, said_at, seen_at,"
             " status, reason, settled_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (cid, post_id, parent_id, author, depth, said_at if said_at is not None else now, now,
+            (cid.strip(), post_id, parent_id, author, depth, said_at if said_at is not None else now, now,
              "declined" if deep else "waiting", "too_deep" if deep else None, now if deep else None),
         )
 
 
 def status(conn: sqlite3.Connection, cid: str) -> str | None:
-    row = conn.execute("SELECT status FROM moltbook_owed WHERE comment_id = ?", (cid,)).fetchone()
-    return row[0] if row else None
+    rows = _matching(conn, cid)
+    return rows[0][1] if rows else None
 
 
 def answered(conn: sqlite3.Connection, cid: str, answer_id: str | None, at: float | None = None) -> bool:
     """Teeny's answer is under it. True when this settled it."""
+    settled = 0
     with hand.transaction(conn):
-        cur = conn.execute(
-            "UPDATE moltbook_owed SET status = 'answered', answer_id = ?, settled_at = ?, reason = NULL"
-            " WHERE comment_id = ? AND status != 'answered'",
-            (answer_id, at if at is not None else hand.now(), cid),
-        )
-    return cur.rowcount == 1
+        for stored, _ in _matching(conn, cid):
+            cur = conn.execute(
+                "UPDATE moltbook_owed SET status = 'answered', answer_id = ?, settled_at = ?, reason = NULL"
+                " WHERE comment_id = ? AND status != 'answered'",
+                (answer_id, at if at is not None else hand.now(), stored),
+            )
+            settled += cur.rowcount
+    return settled >= 1
 
 
 def held(conn: sqlite3.Connection, cid: str) -> None:
     with hand.transaction(conn):
-        conn.execute("UPDATE moltbook_owed SET status = 'held' WHERE comment_id = ? AND status = 'waiting'", (cid,))
+        for stored, _ in _matching(conn, cid):
+            conn.execute("UPDATE moltbook_owed SET status = 'held' WHERE comment_id = ? AND status = 'waiting'",
+                         (stored,))
 
 
 def released(conn: sqlite3.Connection, cid: str) -> None:
     """The guard let a held comment through: it waits, offered once now."""
     now = hand.now()
     with hand.transaction(conn):
-        conn.execute(
-            "UPDATE moltbook_owed SET status = 'waiting', offered = offered + 1, offered_at = ?"
-            " WHERE comment_id = ? AND status = 'held'",
-            (now, cid),
-        )
+        for stored, _ in _matching(conn, cid):
+            conn.execute(
+                "UPDATE moltbook_owed SET status = 'waiting', offered = offered + 1, offered_at = ?"
+                " WHERE comment_id = ? AND status = 'held'",
+                (now, stored),
+            )
 
 
 def offered(conn: sqlite3.Connection, cid: str) -> None:
     """It went into the inbox for the first time."""
     with hand.transaction(conn):
-        conn.execute(
-            "UPDATE moltbook_owed SET offered = offered + 1, offered_at = ? WHERE comment_id = ? AND offered = 0",
-            (hand.now(), cid),
-        )
+        for stored, _ in _matching(conn, cid):
+            conn.execute(
+                "UPDATE moltbook_owed SET offered = offered + 1, offered_at = ? WHERE comment_id = ? AND offered = 0",
+                (hand.now(), stored),
+            )
 
 
 def gone(conn: sqlite3.Connection, post_id: str, present: set[str]) -> None:
@@ -126,7 +156,7 @@ def gone(conn: sqlite3.Connection, post_id: str, present: set[str]) -> None:
         f"SELECT comment_id FROM moltbook_owed WHERE post_id = ? AND status IN ({','.join('?' * len(OPEN))})",
         (post_id, *OPEN),
     ).fetchall()
-    missing = [r[0] for r in rows if r[0] not in present]
+    missing = [r[0] for r in rows if str(r[0]).strip() not in {str(p).strip() for p in present}]
     if missing:
         with hand.transaction(conn):
             conn.executemany(
@@ -151,7 +181,9 @@ def _backoff(offers: int) -> float:
 def offer_again(conn: sqlite3.Connection, inbox: sqlite3.Connection, cid: str) -> bool:
     """A waiting comment a beat already read and left unanswered goes back to
     the mind, when its back-off has passed. True when it did."""
-    row = conn.execute("SELECT * FROM moltbook_owed WHERE comment_id = ?", (cid,)).fetchone()
+    matching = _matching(conn, cid)
+    row = conn.execute("SELECT * FROM moltbook_owed WHERE comment_id = ?",
+                       (matching[0][0],)).fetchone() if matching else None
     now = hand.now()
     if row is None or row["status"] != "waiting" or row["said_at"] < now - rules.OWED_MAX_AGE:
         return False
@@ -166,7 +198,8 @@ def offer_again(conn: sqlite3.Connection, inbox: sqlite3.Connection, cid: str) -
     if not stimuli.again("moltbook", "comment", cid, payload):
         return False
     with hand.transaction(conn):
-        conn.execute("UPDATE moltbook_owed SET offered = offered + 1, offered_at = ? WHERE comment_id = ?", (now, cid))
+        conn.execute("UPDATE moltbook_owed SET offered = offered + 1, offered_at = ? WHERE comment_id = ?",
+                     (now, row["comment_id"]))
     return True
 
 
@@ -201,19 +234,23 @@ def decline(body: Any) -> Json:
         raise hand.HandError("a decline's note is text")
     cid = cid.strip()
     conn = rules.db()
-    # The row keeps the id exactly as Moltbook gave it, padding and all,
-    # while the mind declines by the stripped ref it was shown: resolve
-    # every stored id that strips to it, or a padded comment can never be
-    # declined. The exact id first, so a settled exact row is named as such.
-    rows = [(r["comment_id"], r["status"]) for r in
-            conn.execute("SELECT comment_id, status FROM moltbook_owed")]
-    rows = [row for row in rows if str(row[0]).strip() == cid]
-    rows.sort(key=lambda row: row[0] != cid)
+    # A row kept before track() normalised ids may carry Moltbook's
+    # padding while the mind declines by the stripped ref it was shown:
+    # resolve every stored id that strips to it, or a padded comment can
+    # never be declined. Padded variants are the same comment, so one
+    # already answered (or an exact row already settled) refuses the
+    # decline as settled, as main refused the exact row, instead of
+    # declining a duplicate of a comment that is done.
+    rows = _matching(conn, cid)
     if not rows:
         raise hand.Refused("no comment on Teeny's own posts by that id waits for an answer", rule="not_owed")
+    settled = "answered" if any(now == "answered" for _, now in rows) else None
+    if settled is None and rows[0][0] == cid and rows[0][1] not in OPEN:
+        settled = rows[0][1]
     open_ids = [stored for stored, now in rows if now in OPEN]
-    if not open_ids:
-        raise hand.Refused(f"that comment is already {rows[0][1]}", rule="settled", status=rows[0][1])
+    if settled is not None or not open_ids:
+        settled = settled or rows[0][1]
+        raise hand.Refused(f"that comment is already {settled}", rule="settled", status=settled)
     if hand.dry_run():
         return {"dry_run": True, "would_decline": cid, "reason": reason}
     # The status guard is in the UPDATE itself, as in held()/released():
@@ -224,16 +261,13 @@ def decline(body: Any) -> Json:
         for stored in open_ids:
             cur = conn.execute(
                 "UPDATE moltbook_owed SET status = 'declined', reason = ?, note = ?, settled_at = ?"
-                " WHERE comment_id = ? AND status IN ('waiting', 'held')",
-                (reason, (note or "").strip()[:300] or None, hand.now(), stored),
+                f" WHERE comment_id = ? AND status IN ({','.join('?' * len(OPEN))})",
+                (reason, (note or "").strip()[:300] or None, hand.now(), stored, *OPEN),
             )
             declined += cur.rowcount
     if not declined:
-        rows = [(r["comment_id"], r["status"]) for r in
-                conn.execute("SELECT comment_id, status FROM moltbook_owed")]
-        rows = [row for row in rows if str(row[0]).strip() == cid]
-        rows.sort(key=lambda row: row[0] != cid)
-        now = rows[0][1] if rows else "settled"
+        rows = _matching(conn, cid)
+        now = "answered" if any(s == "answered" for _, s in rows) else rows[0][1] if rows else "settled"
         raise hand.Refused(f"that comment is already {now}", rule="settled", status=now)
     return {"declined": cid, "reason": reason}
 
