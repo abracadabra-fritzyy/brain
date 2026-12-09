@@ -369,7 +369,10 @@ class ReplyTargetGateTest(Replying):
     no file under state/home/work/ (writable by my mind and every boxed
     tool) and no environment variable can reset the counter, forge a
     warm author, or redirect a write through a planted symlink. A reply
-    that is not cold skips the gate entirely.
+    in my own thread or a direct mention skips the gate; every other
+    reply goes through it, warm authors included, because the gate's
+    30-day warmth window is narrower than the cap reserve's lifetime
+    answered-author exemption.
     """
 
     settings = {"REPLY_MIN_INTERVAL_MS": "0", "REPLY_MAX_INTERVAL_MS": "0"}
@@ -491,6 +494,76 @@ class ReplyTargetGateTest(Replying):
         self.assertEqual(detail["cold_used"], 10)
         self.assertEqual(self.posted(), [])
         self.assertEqual(self.reply_target_spend(), {self.today(): 10})
+
+    def test_an_author_who_answered_over_30_days_ago_still_spends_the_budget(self):
+        # answered_author is a lifetime exemption from the cold reserve,
+        # but the budget's warmth window is 30 days: an answer 40 days
+        # ago must not skip the gate once the day's budget is spent.
+        conn = hand.db()
+        conn.executescript(posting_rules.SCHEMA + mentions.SCHEMA)
+        posting_rules.record_post(conn, "old-mine", "post", "my old post",
+                                  created_at=T0 - 40 * 86400)
+        at = dt.datetime.fromtimestamp(T0 - 40 * 86400 + HOUR, dt.timezone.utc)
+        conn.execute(
+            "INSERT INTO x_mentions (id, author_id, conversation_id,"
+            " created_at, text, post, status, seen_at, updated_at)"
+            " VALUES ('old-answer', '42', 'old-mine', ?, 'gm', ?, 'new', ?, ?)",
+            (at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+             json.dumps({"inReplyToId": "old-mine"}),
+             T0 - 40 * 86400 + HOUR, T0 - 40 * 86400 + HOUR))
+        conn.commit()
+        conn.close()
+        self.write_reply_target_spend({self.today(): 10})
+        self.cold("30")
+        with self.assertRaises(hand.Refused) as caught:
+            publish.reply("30", {"text": "long time no see"})
+        self.assertEqual(caught.exception.detail["budget_reason"], "budget-spent")
+        self.assertEqual(self.posted(), [])
+
+    def test_a_writer_refusal_before_sending_refunds_and_releases(self):
+        # The routed writer can refuse before anything is sent (twitr's
+        # per-call cap, media/quote routing): a plain hand.Refused from
+        # create_post is a definite no, so the slot is refunded and the
+        # claim released for a retry, like a plain 4xx.
+        self.cold("30")
+        refused = hand.Refused("over the per-call cap", rule="twitr_per_call")
+        with mock.patch.object(publish.XApi, "create_post",
+                               side_effect=[refused, "99"]):
+            with self.assertRaises(hand.Refused):
+                publish.reply("30", {"text": "a cold answer"})
+            self.assertEqual(self.reply_target_spend(), {self.today(): 0})
+            self.assertEqual(publish.reply("30", {"text": "a cold answer"})["id"], "99")
+        self.assertEqual(self.reply_target_spend(), {self.today(): 1})
+
+    def test_an_answer_seen_after_my_reply_but_written_before_it_is_not_warm(self):
+        # Warmth keys on when the author wrote the answer (created_at),
+        # not when the ledger ingested it (seen_at): a backstop that
+        # discovers an older mention after my reply must not make its
+        # author warm.
+        conn = hand.db()
+        conn.executescript(posting_rules.SCHEMA + mentions.SCHEMA)
+        conn.execute(
+            "INSERT INTO x_mentions (id, author_id, conversation_id,"
+            " created_at, text, post, status, seen_at, updated_at)"
+            " VALUES ('m-old', '42', 'c-old', ?, 'hey', '{}', 'offered', ?, ?)",
+            (dt.datetime.fromtimestamp(T0 - 2 * HOUR, dt.timezone.utc)
+             .strftime("%Y-%m-%dT%H:%M:%SZ"), T0 - 2 * HOUR, T0 - 2 * HOUR))
+        posting_rules.record_post(conn, "r-old", "reply", "back at you",
+                                  in_reply_to="m-old", created_at=T0 - HOUR)
+        conn.execute(
+            "INSERT INTO x_mentions (id, author_id, conversation_id,"
+            " created_at, text, post, status, seen_at, updated_at)"
+            " VALUES ('m-back', '42', 'c-old', ?, 'again', '{}', 'new', ?, ?)",
+            (dt.datetime.fromtimestamp(T0 - 90 * 60, dt.timezone.utc)
+             .strftime("%Y-%m-%dT%H:%M:%SZ"), T0 - 60, T0 - 60))
+        conn.commit()
+        conn.close()
+        self.write_reply_target_spend({self.today(): 10})
+        self.cold("30")
+        with self.assertRaises(hand.Refused) as caught:
+            publish.reply("30", {"text": "a cold answer"})
+        self.assertEqual(caught.exception.detail["budget_reason"], "budget-spent")
+        self.assertEqual(self.posted(), [])
 
     def test_a_warm_author_is_allowed_and_spends_nothing(self):
         self.seed_reply_target(warm=["42"])

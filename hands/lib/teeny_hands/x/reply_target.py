@@ -100,13 +100,23 @@ def _is_warm(conn: sqlite3.Connection, author: str, now: float) -> bool | None:
     since = now - WARM_DAYS * 86400.0
     try:
         mentions = conn.execute(
-            "SELECT id, conversation_id, created_at, seen_at FROM x_mentions"
+            "SELECT id, conversation_id, created_at FROM x_mentions"
             " WHERE author_id = ?", (author,)).fetchall()
+        # The window is on the answer, not on my post: a recent answer
+        # to an old post is warm, so my posts are not bounded below by
+        # `since` -- only to the ones this author's mentions can answer
+        # (their conversations, and the mentions my replies answered),
+        # plus the recent ones.
         mine = conn.execute(
             "SELECT id, kind, created_at, in_reply_to FROM x_posts"
-            " WHERE created_at >= ? AND created_at < ?"
-            " AND kind IN ('post', 'quote', 'reply', 'thread')",
-            (since, now)).fetchall()
+            " WHERE created_at < ?"
+            " AND kind IN ('post', 'quote', 'reply', 'thread')"
+            " AND (created_at >= ?"
+            "      OR id IN (SELECT conversation_id FROM x_mentions"
+            "                WHERE author_id = ?)"
+            "      OR in_reply_to IN (SELECT id FROM x_mentions"
+            "                         WHERE author_id = ?))",
+            (now, since, author, author)).fetchall()
     except sqlite3.Error:
         return None
     by_id = {str(row[0]): row for row in mentions}
@@ -119,10 +129,13 @@ def _is_warm(conn: sqlite3.Connection, author: str, now: float) -> bool | None:
             if target is None or target[1] is None:
                 continue  # my reply answered someone else, or unplaceable
             conv = str(target[1])
+            # When the author wrote the answer (created_at), never when
+            # the ledger ingested it (seen_at): a backstop discovering
+            # an older mention after my reply is not an answer to it.
             if any(str(row[0]) != str(in_reply_to)
                    and row[1] is not None and str(row[1]) == conv
-                   and isinstance(row[3], (int, float))
-                   and at < float(row[3]) < now
+                   and (when := _epoch(row[2])) is not None
+                   and at < when and since <= when < now
                    for row in mentions):
                 return True
         else:
@@ -130,9 +143,7 @@ def _is_warm(conn: sqlite3.Connection, author: str, now: float) -> bool | None:
                 if row[1] is None or str(row[1]) != str(post_id):
                     continue
                 when = _epoch(row[2])
-                if when is None and isinstance(row[3], (int, float)):
-                    when = float(row[3])
-                if when is not None and at <= when < now:
+                if when is not None and at <= when and since <= when < now:
                     return True
     return False
 

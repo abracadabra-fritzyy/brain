@@ -486,12 +486,17 @@ def reply(to: str, body: Any, x: XApi | None = None, *, approved: bool = False) 
     # Classify from X's target and the local ledgers, before the lock: the
     # reserve must not depend on a model saying whether a reply is cold.
     cold = rules.cold_reply(conn, target, account)
+    # The budget gate runs on every reply in somebody else's thread,
+    # not only cold ones: answered_author's lifetime exemption is for
+    # the cap reserve, while the gate's warmth window is 30 days, so
+    # an author who answered long ago still spends a budget slot.
+    budgeted = rules.budgeted_reply(conn, target, account)
     with hand.lock("replying"):
         rules.check_not_replied(conn, to)
         rules.check_pacing(conn)
         rules.check_reply_cap(conn, cold=cold)
         rules.check_link_budget(conn, text)
-        gate = _check_reply_target(conn, target, account, commit=live) if cold else None
+        gate = _check_reply_target(conn, target, account, commit=live) if budgeted else None
         if not live:
             return _dry(text, "reply", in_reply_to=to)
         try:
@@ -528,6 +533,15 @@ def reply(to: str, body: Any, x: XApi | None = None, *, approved: bool = False) 
                 # day's cold budget with no reply out.
                 rules.release_reply(conn, to)
                 _refund_reply_target(conn, gate)
+            raise
+        except hand.Refused:
+            # A plain Refused from the writer is raised before anything
+            # is sent (twitr's per-call cap, media/quote routing); the
+            # paused-credits refusal is an XError and took the branch
+            # above. Nothing went out, so the claim is released for a
+            # retry and the slot refunded, like a plain 4xx.
+            rules.release_reply(conn, to)
+            _refund_reply_target(conn, gate)
             raise
         # The reply is out: say so before anything else can fail or stop, so
         # nothing from here on can ever answer this post a second time. If

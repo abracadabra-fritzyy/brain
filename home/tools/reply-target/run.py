@@ -345,13 +345,17 @@ def read_warm_authors(db: Path, days: int, now: float) -> tuple[set[str], int, s
             if needed not in tables:
                 raise RecordsError(f"outcome records cannot be read: no {needed} table in {db}")
         try:
+            # The window is on the answer, not on my post: a recent
+            # answer to an old post is warm, so every post before `now`
+            # is examined; source_rows still counts only the window's.
             rows = conn.execute(
                 "SELECT id, kind, created_at, in_reply_to FROM x_posts"
-                " WHERE created_at >= ? AND created_at < ?"
+                " WHERE created_at < ?"
                 " AND kind IN ('post', 'quote', 'reply', 'thread') ORDER BY created_at",
-                (since, now)).fetchall()
+                (now,)).fetchall()
         except sqlite3.Error as exc:
             raise RecordsError(f"outcome records cannot be read: {exc}") from None
+        source_rows = sum(1 for row in rows if float(row[2]) >= since)
         warm: set[str] = set()
         for post_id, kind, created_at, in_reply_to in rows:
             at = float(created_at)
@@ -370,26 +374,32 @@ def read_warm_authors(db: Path, days: int, now: float) -> tuple[set[str], int, s
                 if not target:
                     continue
                 try:
-                    back = conn.execute(
-                        "SELECT count(*) FROM x_mentions WHERE conversation_id = ?"
-                        " AND author_id = ? AND id != ? AND seen_at > ? AND seen_at < ?",
-                        (conv, target, str(in_reply_to), at, now)).fetchone()
+                    backs = conn.execute(
+                        "SELECT created_at FROM x_mentions WHERE conversation_id = ?"
+                        " AND author_id = ? AND id != ?",
+                        (conv, target, str(in_reply_to))).fetchall()
                 except sqlite3.Error as exc:
                     raise RecordsError(f"outcome records cannot be read: {exc}") from None
-                if back and back[0]:
+                # When the author wrote the answer (created_at), never
+                # when the ledger ingested it (seen_at), and inside the
+                # window: a backstop discovering an older mention after
+                # my reply is not an answer to it.
+                if any((when := _epoch(row[0])) is not None
+                       and at < when and since <= when < now
+                       for row in backs):
                     warm.add(target)
             else:
                 try:
                     mentions = conn.execute(
-                        "SELECT author_id, created_at, seen_at FROM x_mentions"
+                        "SELECT author_id, created_at FROM x_mentions"
                         " WHERE conversation_id = ?", (str(post_id),)).fetchall()
                 except sqlite3.Error as exc:
                     raise RecordsError(f"outcome records cannot be read: {exc}") from None
-                for author_id, created, seen in mentions:
+                for author_id, created in mentions:
                     if not author_id:
                         continue
-                    when = _epoch(created) or (float(seen) if isinstance(seen, (int, float)) else None)
-                    if when is not None and at <= when < now:
+                    when = _epoch(created)
+                    if when is not None and at <= when and since <= when < now:
                         warm.add(str(author_id))
         me = None
         if "x_cache" in tables:
@@ -405,7 +415,7 @@ def read_warm_authors(db: Path, days: int, now: float) -> tuple[set[str], int, s
                     ident = None
                 if isinstance(ident, dict) and X_ID_RE.fullmatch(str(ident.get("id") or "")):
                     me = str(ident["id"])
-        return warm, len(rows), me
+        return warm, source_rows, me
     finally:
         conn.close()
 

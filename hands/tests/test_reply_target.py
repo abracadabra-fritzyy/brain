@@ -162,6 +162,36 @@ class ReplyTargetTest(unittest.TestCase):
         saved = json.loads(Path(self.warm_file).read_text())
         self.assertEqual(saved["warm"], [BOB])
 
+    def test_warm_counts_a_recent_answer_to_an_old_post(self):
+        # The window is on the answer, not on my post: DAVE answered a
+        # post from 31 days ago yesterday, so she answered in the last
+        # 30 days and is warm.
+        conn = sqlite3.connect(self.db)
+        conn.execute("INSERT INTO x_posts VALUES ('p-old','post','old',NULL,NULL,'[]',?)",
+                     (self.now - 31 * DAY,))
+        conn.execute("INSERT INTO x_mentions VALUES ('m-old',?, 'alice','p-old',?, 'hi', '{}',"
+                     " 'replied', NULL, NULL, ?, ?)",
+                     (DAVE, iso(self.now - DAY), self.now - DAY, self.now - DAY))
+        conn.commit()
+        conn.close()
+        proc = self.warm()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        saved = json.loads(Path(self.warm_file).read_text())
+        self.assertEqual(saved["warm"], [ALICE, BOB, DAVE])
+
+    def test_warm_keys_on_when_the_answer_was_written_not_seen(self):
+        # BOB's answer back (m3) was written before my reply r1 but only
+        # ingested after it: seen_at must not make him warm.
+        conn = sqlite3.connect(self.db)
+        conn.execute("UPDATE x_mentions SET created_at = ? WHERE id = 'm3'",
+                     (iso(self.now - DAY - 1800),))
+        conn.commit()
+        conn.close()
+        proc = self.warm()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        saved = json.loads(Path(self.warm_file).read_text())
+        self.assertEqual(saved["warm"], [ALICE])
+
     def test_warm_without_records_exits_three_and_keeps_the_old_list(self):
         self.write_warm([ALICE])
         before = Path(self.warm_file).read_text()
