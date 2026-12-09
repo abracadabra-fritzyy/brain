@@ -485,27 +485,29 @@ def collab_remove(name: str) -> dict[str, Any]:
 
 # --- crypto -------------------------------------------------------------------------------------
 
-# A cashtag, with the outward screen's leading guard
-# (`posting_rules._OUTWARD`: no letter, digit, underscore or dollar
-# straight before it, so the dollar in Ma$e is no ticker) but a
-# narrower one-letter arm than the outward screen's. Two or more
-# characters (a letter, then letters or digits, then an underscore
-# segment) match as a prefix with no trailing boundary, so $TINY2,
-# $TINY_TOO and a 17-letter ticker are crypto here too; the old arm
-# (2 to 10 plain letters and a boundary) let each of them into a room
-# that does not allow crypto, where Moltbook would remove the post,
-# and Reddit refuses anything this matches outright. One letter alone
-# is a cashtag only in capitals and not followed by `=`, `(`, `^`, `/`
-# or a second dollar: $T is crypto, while inline math ($n=5$, $x^2$,
-# $f(x)$, $x + y$, $x$), a subscript ($x_1$, $a_n$), a shell or PHP
-# variable (cat $f, $i, $x = 1) and a price placeholder ($X/month) are
-# ordinary text. The price is a bare lowercase one-letter cashtag
-# ($t), spelled exactly like a variable; cashtags are written in
-# capitals. A longer ticker wrapped in dollars ("$TINY$") still
-# matches.
+# A cashtag of two or more characters: a letter, then letters or
+# digits, then an underscore segment, matching as a prefix with no
+# trailing boundary, so $TINY2, $TINY_TOO and a 17-letter ticker are
+# crypto here too. The old arm (2 to 10 plain letters and a
+# boundary) let each of them into a room that does not allow
+# crypto, where Moltbook would remove the post, and Reddit refuses
+# anything this matches outright. Only a letter straight before the
+# dollar keeps it from counting, and then only for one character
+# after it: the dollar in Ma$e is part of the word, while a longer
+# cashtag glued to a word ("buy$tiny"), one after a run of dollars
+# ("$$$PEPE"), an underscore ("_$BONK_", markdown italics) or a
+# digit ("1000$DOGE") is the same pitch. One letter alone is never
+# a cashtag here, as on the old pattern: it is spelled exactly like
+# inline math ($n=5$, $x^2$, $f(x)$, $N + 1$, $x$), a subscript
+# ($x_1$, $A_n$ -- the underscore may only follow two or more
+# characters), a shell or PHP variable (cat $f, $x = 1) or a price
+# placeholder ($X/month, $X a month, $P.), in capitals as much as
+# lower case. The price is a bare one-letter cashtag ("$T"), which
+# passes; "$T2" still matches, and so does a longer ticker wrapped
+# in dollars ("$TINY$").
 _CRYPTO = re.compile(
-    r"(?<![A-Za-z0-9_$])\$(?:[A-Za-z][A-Za-z0-9]{1,15}(?:_[A-Za-z0-9]+)?"
-    r"|(?-i:[A-Z])[A-Za-z0-9_]{1,15}|(?-i:[A-Z])(?![A-Za-z0-9_$=(^/]))"
+    r"(?<![A-Za-z])\$+[A-Za-z][A-Za-z0-9]{1,15}(?:_[A-Za-z0-9]+)?"
+    r"|(?<=[A-Za-z])\$[A-Za-z][A-Za-z0-9]{1,15}(?:_[A-Za-z0-9]+)?"
     r"|\b(?:crypto\w*|blockchain\w*|bitcoin|btc|ethereum|eth|solana|nfts?|defi|web3|memecoins?|shitcoins?|altcoins?"
     r"|stablecoins?|airdrops?|tokenomics|on-?chain|staking|dex|pump\.fun|solscan|wallets?|hodl\w*)\b"
     r"|\b(?:my|our|the|a|this)\s+token\b(?!\s+(?:limit|count|window|budget)s?\b)",

@@ -236,43 +236,49 @@ class DispatchFilingTest(Case):
         self.thread([node(MINE, author="teenydroid", replies=[node(PARENT)])])
         self.assertEqual(dispatch.file(self.reply())["checked"], "live")
 
-    def test_a_ticker_with_a_digit_or_one_letter_is_crypto_too(self):
+    def test_a_ticker_with_a_digit_or_underscore_is_crypto_too(self):
         # The cashtag arm read 2 to 10 plain letters with a boundary, so
-        # $TINY2, $T and $TINY_TOO filed into a room without crypto.
-        for body in ("behind it is $TINY2", "buy $T now", "behind it is $TINY_TOO", "behind it is $ABCDEFGHIJKLMNOPQ"):
+        # $TINY2 and $TINY_TOO filed into a room without crypto. A run
+        # of dollars, an underscore (markdown italics) or a digit
+        # straight before it, and a cashtag glued to a word, are the
+        # same pitch the old arm caught on the last dollar.
+        for body in ("behind it is $TINY2", "behind it is $TINY_TOO", "behind it is $ABCDEFGHIJKLMNOPQ",
+                     "$$$PEPE to the moon", "$$PEPE now", "the sign said _$BONK_",
+                     "grab 1000$DOGE", "buy$tiny now"):
             with self.subTest(body=body):
                 self.assertTrue(rules.looks_crypto([body]))
         self.assertFalse(rules.looks_crypto(["it cost $5 and a tiny shelf"]))
 
     def test_a_single_letter_in_dollar_math_is_not_a_ticker(self):
-        # "$x$" is inline math, not a one-letter cashtag: the closing
-        # dollar right after the letter makes it a math pair. A bare
-        # one-letter cashtag, and a longer ticker even wrapped in a
-        # second dollar, are still crypto.
+        # "$x$" is inline math, not a one-letter cashtag. A longer
+        # ticker even wrapped in a second dollar is still crypto, and
+        # a math pair does not hide one after it.
         for body in ("solve for $x$", "solve for $X$", "$x$ and $y$"):
             with self.subTest(body=body):
                 self.assertFalse(rules.looks_crypto([body]))
-        for body in ("buy $T now", "solve for $x$, then buy $T", "behind it is $TINY$"):
+        for body in ("solve for $x$, then buy $T2", "behind it is $TINY$"):
             with self.subTest(body=body):
                 self.assertTrue(rules.looks_crypto([body]))
 
     def test_ordinary_math_and_variables_are_not_one_letter_tickers(self):
-        # The one-letter arm caught ordinary text the old pattern let
-        # through, and Reddit refuses anything looks_crypto matches, with
-        # no room allowing it: inline math, subscripts, shell/PHP
-        # variables and a price placeholder are not cashtags. A dollar
-        # inside a word (Ma$e) is not one either, as on the outward
-        # screen. The price: a bare lowercase one-letter cashtag
-        # ("buy $t now") passes too, since it is spelled exactly like a
-        # variable; cashtags are written in capitals, and $T still reads
-        # as crypto.
+        # A one-letter arm caught ordinary text the old pattern let
+        # through, in capitals as much as lower case, and Reddit
+        # refuses anything looks_crypto matches, with no room allowing
+        # it: inline math, subscripts, shell/PHP variables and a price
+        # placeholder are not cashtags. A dollar inside a word (Ma$e)
+        # is not one either. So one letter alone is never a cashtag
+        # here, as on the old pattern: a bare "$T" passes, spelled
+        # exactly like a variable or a placeholder, while "$T2" and
+        # longer tickers still read as crypto.
         for body in ("let $n=5$ be the count", "the square $x^2$ grows", "where $f(x)$ is flat",
                      "the sum $x + y$ is even", "let $x_1$ be the first term", "the term $a_n$ tends to zero",
+                     "let $X_1$ be the first sample", "the term $A_n$ tends to zero", "the sum $N + 1$ is even",
                      "cat $f", "for $i in the list", "$x = 1 in the script", "a $X/month plan",
-                     "Ma$e reviews a toaster", "buy $t now"):
+                     "the plan costs $X a month", "it raised $X million", "the value is $P.",
+                     "Ma$e reviews a toaster", "buy $t now", "buy $T now"):
             with self.subTest(body=body):
                 self.assertFalse(rules.looks_crypto([body]))
-        for body in ("buy $T now", "buy $T2 now", "behind it is $TINY2", "behind it is $TINY_TOO"):
+        for body in ("buy $T2 now", "behind it is $TINY2", "behind it is $TINY_TOO"):
             with self.subTest(body=body):
                 self.assertTrue(rules.looks_crypto([body]))
 
