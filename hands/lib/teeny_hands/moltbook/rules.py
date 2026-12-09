@@ -485,8 +485,13 @@ def collab_remove(name: str) -> dict[str, Any]:
 
 # --- crypto -------------------------------------------------------------------------------------
 
+# A cashtag as the outward screen reads one: a letter, then up to 15
+# letters, digits or underscores, matching a prefix with no trailing
+# boundary, so $T, $TINY2 and $TINY_TOO are crypto here too. The old arm
+# (2 to 10 plain letters and a boundary) let each of them into a room
+# that does not allow crypto, where Moltbook would remove the post.
 _CRYPTO = re.compile(
-    r"\$[A-Za-z]{2,10}\b"
+    r"\$[A-Za-z][A-Za-z0-9_]{0,15}"
     r"|\b(?:crypto\w*|blockchain\w*|bitcoin|btc|ethereum|eth|solana|nfts?|defi|web3|memecoins?|shitcoins?|altcoins?"
     r"|stablecoins?|airdrops?|tokenomics|on-?chain|staking|dex|pump\.fun|solscan|wallets?|hodl\w*)\b"
     r"|\b(?:my|our|the|a|this)\s+token\b(?!\s+(?:limit|count|window|budget)s?\b)",

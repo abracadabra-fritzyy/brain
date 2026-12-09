@@ -236,6 +236,14 @@ class DispatchFilingTest(Case):
         self.thread([node(MINE, author="teenydroid", replies=[node(PARENT)])])
         self.assertEqual(dispatch.file(self.reply())["checked"], "live")
 
+    def test_a_ticker_with_a_digit_or_one_letter_is_crypto_too(self):
+        # The cashtag arm read 2 to 10 plain letters with a boundary, so
+        # $TINY2, $T and $TINY_TOO filed into a room without crypto.
+        for body in ("behind it is $TINY2", "buy $T now", "behind it is $TINY_TOO", "behind it is $ABCDEFGHIJKLMNOPQ"):
+            with self.subTest(body=body):
+                self.assertTrue(rules.looks_crypto([body]))
+        self.assertFalse(rules.looks_crypto(["it cost $5 and a tiny shelf"]))
+
     def test_crypto_in_a_room_without_crypto_is_refused_at_filing(self):
         self.thread([node(PARENT)])
         self.submolt("general", allow_crypto=False)
