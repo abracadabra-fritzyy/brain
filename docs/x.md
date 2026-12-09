@@ -52,7 +52,7 @@ spend file or a planted symlink there cannot move the budget, and no
 environment variable moves the counter either. A committed slot is
 refunded when the send definitively does not go out (the GIF cannot
 attach, or X answers a plain 4xx and the reply may be retried), so
-failed sends cannot eat the day's budget.
+failed sends cannot eat the day's budget. Past the budget the refusal carries `rule: cold_reply_share` with `budget_reason: budget-spent`: a spent budget is a cap, so the x-replies runner leaves the mention offered for tomorrow (any other exit-2 refusal is marked skipped for good), and its `waiting()` pre-filter skips a cold mention once the budget is spent instead of spending a turn and the guard's judge on a certain refusal.
 
 The hand needs no rebuild schedule, since it reads the ledger at reply
 time. The probe's hourly rebuild is held for now: the box jail cannot

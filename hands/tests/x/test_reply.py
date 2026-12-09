@@ -489,7 +489,11 @@ class ReplyTargetGateTest(Replying):
         with self.assertRaises(hand.Refused) as caught:
             publish.reply("30", {"text": "one too many"})
         detail = caught.exception.detail
-        self.assertEqual(detail["rule"], "reply_target")
+        # A spent budget is a cap, not a content refusal: the x-replies
+        # runner leaves a `cold_reply_share` refusal offered for tomorrow
+        # and drops any other exit-2 refusal for good, so budget-spent
+        # must carry that rule (budget_reason keeps the distinction).
+        self.assertEqual(detail["rule"], "cold_reply_share")
         self.assertEqual(detail["budget_reason"], "budget-spent")
         self.assertEqual(detail["cold_used"], 10)
         self.assertEqual(self.posted(), [])

@@ -254,6 +254,19 @@ class Answering(Scratch):
         self.assertEqual((got["outcome"], got["rule"]), ("capped", "cold_reply_share"))
         self.assertEqual(self.marks, [], "not refused: a later warm mention can still use the reserve")
 
+    def test_a_spent_cold_budget_refusal_leaves_the_mention_offered(self):
+        # The shape hands/x reply sends once the day's cold budget (#984)
+        # is spent: rule cold_reply_share, budget_reason budget-spent.
+        # Fed through the runner it is a cap, never a skipped mention.
+        turn, _ = self.turns('{"reply": "gm"}')
+        got = x_replies.answer(
+            {"id": "101", "conversation_id": "100", "text": "gm"}, turn=turn,
+            send=lambda *_: (2, {"ok": False, "refused": "cold budget spent",
+                                  "rule": "cold_reply_share",
+                                  "budget_reason": "budget-spent"}))
+        self.assertEqual((got["outcome"], got["rule"]), ("capped", "cold_reply_share"))
+        self.assertEqual(self.marks, [], "not refused: it may still be answered tomorrow")
+
     def test_a_draft_the_pacing_held_back_is_sent_as_it_is_next_run_without_a_new_turn(self):
         # 2026-11-28, live: honeybdger88's "you are a legend" was drafted, held by the pacing, and the
         # next run's turn found the draft in its session and skipped the post as "already answered".
@@ -408,6 +421,51 @@ class Waiting(Scratch):
         account.assert_called_once_with()
         self.assertEqual(self.conn.execute(
             "SELECT status FROM x_mentions WHERE id = '101'").fetchone()[0], "offered")
+
+    def spend_cold_budget(self):
+        from teeny_hands.x import reply_target
+
+        self.conn.execute(reply_target.SCHEMA)
+        self.conn.execute(
+            "INSERT INTO x_cold_reply_spend (day, used) VALUES ('2026-11-18', 10)")
+        self.conn.commit()
+
+    def test_a_spent_cold_budget_leaves_cold_mentions_waiting_and_selects_a_direct_question(self):
+        # The budget gate (#984) refuses a cold reply once 10 have gone
+        # out today; waiting() must not spend a turn (and the guard's
+        # judge) on a mention the hand is certain to refuse, and must
+        # leave it offered for tomorrow, not mark it skipped.
+        from unittest import mock
+
+        self.mention(101, "@tinyterminal_ @someone what about this?", who="cold", conv="100", in_reply_to="99")
+        self.mention(201, "@tinyterminal_ what model are you?", who="warm", conv="200")
+        self.conn.execute("UPDATE x_mentions SET author_id = '42' WHERE id = '101'")
+        self.conn.commit()
+        self.spend_cold_budget()
+        with mock.patch.object(x_replies, "_account", return_value={"id": "1000"}):
+            self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["201"])
+        self.assertEqual(self.conn.execute(
+            "SELECT status FROM x_mentions WHERE id = '101'").fetchone()[0], "offered")
+        self.assertEqual(self.marks, [])
+
+    def test_a_spent_cold_budget_still_selects_a_warm_author(self):
+        # Warmth is the gate's 30-day window: an author who answered one
+        # of my posts yesterday spends no budget, so their mention in
+        # someone else's thread keeps its turn even with the budget spent.
+        from unittest import mock
+
+        self.conn.execute(
+            "INSERT INTO x_posts (id, kind, text, created_at) VALUES ('mine', 'post', 'gm', ?)",
+            (NOW - 2 * 86400,))
+        self.mention(55, "gm back", who="warm", conv="mine", status="new", at=NOW - 86400)
+        self.mention(101, "@tinyterminal_ @someone what about this?", who="warm", conv="100", in_reply_to="99")
+        self.conn.execute("UPDATE x_mentions SET author_id = '42' WHERE id IN ('55', '101')")
+        self.conn.execute(
+            "UPDATE x_mentions SET created_at = '2026-11-17T11:06:40.000Z' WHERE id = '55'")
+        self.conn.commit()
+        self.spend_cold_budget()
+        with mock.patch.object(x_replies, "_account", return_value={"id": "1000"}):
+            self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["101"])
 
     def test_an_unavailable_identity_does_not_skip_a_cold_mention(self):
         from unittest import mock

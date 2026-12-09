@@ -207,12 +207,42 @@ def _today(now: float) -> str:
 
 
 def _refused(reason: str, used: int, budget: int) -> hand.Refused:
+    # A spent budget is a cap, not a content refusal, and it must say so
+    # in the one field the caller reads: bin/lib/x_replies.py leaves a
+    # `cold_reply_share` refusal offered for tomorrow (and a later warm
+    # mention may still go out), while any other exit-2 refusal is
+    # marked skipped and the mention is dropped for good. budget_reason
+    # keeps which cap it was. The other refusals (an unwritable counter)
+    # stay `reply_target`: they are not the day's budget being spent.
     return hand.Refused(
         f"the cold-reply budget refuses this reply ({reason}); "
         "nothing was published",
-        rule="reply_target", budget_reason=reason,
+        rule="cold_reply_share" if reason == "budget-spent" else "reply_target",
+        budget_reason=reason,
         cold_used=used, cold_budget=budget,
     )
+
+
+def budget_spent(conn: sqlite3.Connection,
+                 budget: int = DEFAULT_COLD_BUDGET) -> bool:
+    """Whether today's cold spend has reached the budget.
+
+    For the x-replies runner's pre-filter (bin/lib/x_replies.py
+    `waiting()`): once this is true, a mention the gate would refuse
+    stays offered without spending a turn on it, exactly as a full cold
+    share already does. The hand remains the deciding check at reply
+    time; this only reads the same counter the gate commits.
+    """
+    return _used(conn, _today(hand.now())) >= budget
+
+
+def is_warm(conn: sqlite3.Connection, author: str) -> bool | None:
+    """Whether AUTHOR is warm (answered me in the last WARM_DAYS);
+    None when the ledger cannot be read, so a caller pre-filtering on
+    a spent budget fails open and lets the hand decide."""
+    if not isinstance(author, str) or not _X_ID.fullmatch(author):
+        return None
+    return _is_warm(conn, author, hand.now())
 
 
 def check(conn: sqlite3.Connection, author: str, root_author: str, me: str,
