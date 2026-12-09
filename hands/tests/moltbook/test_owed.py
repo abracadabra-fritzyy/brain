@@ -178,6 +178,19 @@ class DeclineTest(InboxCase):
         inbox.scan()
         stimuli.settle(stimuli.take()["tick"])
 
+    def test_a_comment_answered_through_its_padded_row_is_not_offered_again(self):
+        # The exact row still waits but a padded duplicate is answered:
+        # variants are the same comment, so offer_again must not put an
+        # answered comment back in front of the mind.
+        # setUp scanned c1 and settled its stimulus.
+        conn = rules.db()
+        conn.execute("INSERT INTO moltbook_owed (comment_id, post_id, depth, said_at, seen_at, status, answer_id)"
+                     " VALUES (' c1 ', 'own1', 1, ?, ?, 'answered', 'a1')", (T0, T0))
+        conn.commit()
+        self.at(T0 + 16 * MINUTE)
+        self.assertEqual(inbox.scan()["again"], 0)
+        self.assertEqual(owed_rows()["c1"]["offered"], 1)
+
     def test_a_declined_comment_keeps_its_reason_and_is_not_offered_again(self):
         out = owed.decline({"comment_id": "c1", "reason": "spam", "note": "sells a listing"})
         self.assertEqual(out, {"declined": "c1", "reason": "spam"})
@@ -337,6 +350,20 @@ class PaddedIdTest(Scratch):
         row = owed_rows()["c9"]
         self.assertEqual((row["status"], row["offered"]), ("waiting", 1))
         self.assertEqual(owed.status(conn, " c9 "), "waiting")
+
+    def test_a_row_padded_with_a_no_break_space_is_the_same_comment(self):
+        # Python's strip() knows U+00A0; SQLite's trim() with only the
+        # ASCII spaces does not, so the SQL narrowing must name every
+        # whitespace strip() removes or the legacy row is invisible even
+        # to a caller supplying its exact id, and track() duplicates it.
+        conn = rules.db()
+        conn.execute("INSERT INTO moltbook_owed (comment_id, post_id, depth, said_at, seen_at, status)"
+                     " VALUES (?, ?, 1, ?, ?, 'waiting')", ("c9\u00a0", OWN, T0, T0))
+        conn.commit()
+        self.assertEqual(owed.status(conn, "c9"), "waiting")
+        self.assertEqual(owed.status(conn, "c9\u00a0"), "waiting")
+        owed.track(conn, "c9", OWN, None, "rossum", 1, T0)
+        self.assertEqual(sorted(owed_rows()), ["c9\u00a0"])
 
 
 class ReserveTest(Scratch, Refusing):
