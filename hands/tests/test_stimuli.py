@@ -216,6 +216,46 @@ class InboxTest(Scratch):
         got = stimuli.take(max_items=50, max_chars=100_000)["stimuli"]
         self.assertEqual([s["ref"] for s in got], ["42"])
 
+    def test_a_live_padded_duplicate_beside_a_done_canonical_row_is_not_settled_away(self):
+        # tiny-terminal on #1114: the old again() built the id from the raw
+        # cid, so it could put the padded row back to pending while the
+        # canonical row stayed done — the padded row was the only live
+        # copy. Settling it beside a done canonical row lost the event
+        # (an X mention in that state is never offered again). The live
+        # status moves onto the canonical row instead, payload and tick
+        # with it, and both rows are stamped.
+        conn = hand.open_db(stimuli.SCHEMA)
+        conn.executemany(
+            "INSERT INTO stimuli (id, surface, kind, ref, who, text, payload, at, status, tick, taken_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [("moltbook:comment: 42 ", "moltbook", "comment", "42", None, "owed",
+              '{"n": 2}', T0, "pending", None, None, T0),
+             ("moltbook:comment:42", "moltbook", "comment", "42", None, "owed",
+              "{}", T0, "done", None, None, T0),
+             ("x:mention: 111 ", "x", "mention", "111", None, "gm",
+              "{}", T0, "taken", "tickX", T0, T0),
+             ("x:mention:111", "x", "mention", "111", None, "gm",
+              "{}", T0, "done", None, None, T0)],
+        )
+        conn.commit()
+        conn.close()
+        self.at(60)
+        self.assertEqual(stimuli.counts(), {"pending": 1, "taken": 1, "done": 2, "filed": 0})
+        conn = stimuli.db()
+        rows = {r[0]: r[1:] for r in conn.execute(
+            "SELECT id, status, tick, payload, updated_at FROM stimuli")}
+        conn.close()
+        self.assertEqual(rows["moltbook:comment:42"], ("pending", None, '{"n": 2}', T0 + 60))
+        self.assertEqual(rows["moltbook:comment: 42 "], ("done", None, '{"n": 2}', T0 + 60))
+        self.assertEqual(rows["x:mention:111"], ("taken", "tickX", "{}", T0 + 60))
+        self.assertEqual(rows["x:mention: 111 "], ("done", None, "{}", T0 + 60))
+        self.assertFalse(stimuli.again("moltbook", "comment", "42", {"n": 3}),
+                         "the revived canonical row is live, not settled")
+        stimuli.release("tickX")
+        got = stimuli.take(max_items=50, max_chars=100_000)["stimuli"]
+        self.assertEqual(sorted(s["ref"] for s in got), ["111", "42"],
+                         "each event is handed over once")
+
     def test_the_health_check_is_a_surface(self):
         self.assertTrue(stimuli.add("health", "alarm", "outage:1", "your model is not answering"))
 

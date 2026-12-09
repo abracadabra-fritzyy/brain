@@ -118,13 +118,19 @@ def _migrate(conn: sqlite3.Connection) -> None:
     id lookup (has, again, add, the Moltbook inbox), and re-adding the
     same event would insert a second row. A row whose canonical id is
     already taken (the same event arrived twice, once padded and once
-    not) cannot be rewritten, so a live one is settled instead: the
-    canonical row is the live one, and take() must not hand the same
-    event to the mind twice — pending, or taken in a tick that may yet
-    fail and release it back. Two rows padded differently can also
-    share one canonical id with no canonical row yet (`x:mention: 111 `
-    and `x:mention:111 `): OR IGNORE lets the first rewrite win instead
-    of failing the whole migration on the primary key, and the settle
+    not) cannot be rewritten, so a live one is settled instead when the
+    canonical row is itself live: take() must not hand the same event
+    to the mind twice — pending, or taken in a tick that may yet fail
+    and release it back. When the canonical row is done and the padded
+    one is live, the padded row is the only live copy (the old again()
+    built the id from the raw cid and put that row back to pending), so
+    its status, tick and payload move onto the canonical row before it
+    is settled; settling it beside a done row would lose the event, and
+    an X mention in that state is never offered again. Two rows padded
+    differently can also share one canonical id with no canonical row
+    yet (`x:mention: 111 ` and `x:mention:111 `): OR IGNORE lets the
+    first rewrite win instead of failing the whole migration on the
+    primary key, and the settle
     below takes whichever padded rows are left. Runs once, behind the
     marker row: the first db() call after the upgrade takes the write
     lock once, and later calls return after one marker read, so a clean
@@ -143,16 +149,40 @@ def _migrate(conn: sqlite3.Connection) -> None:
             " AND NOT EXISTS (SELECT 1 FROM stimuli s2"
             " WHERE s2.id = stimuli.surface || ':' || stimuli.kind || ':' || stimuli.ref)"
         )
+        now = hand.now()
+        # A done canonical row with a live padded duplicate takes that
+        # duplicate's status, tick and payload (a taken copy first: its
+        # tick may yet release it back to pending), so the settle below
+        # never deletes the only live copy of the event.
+        live = ("(SELECT s2.{col} FROM stimuli s2"
+                " WHERE s2.surface || ':' || s2.kind || ':' || s2.ref = stimuli.id"
+                " AND s2.id <> stimuli.id AND s2.status IN ('pending', 'taken')"
+                " ORDER BY CASE s2.status WHEN 'taken' THEN 0 ELSE 1 END, s2.rowid"
+                " LIMIT 1)")
         conn.execute(
-            "UPDATE stimuli SET status = 'done', tick = NULL, taken_at = NULL"
+            "UPDATE stimuli SET status = " + live.format(col="status")
+            + ", tick = " + live.format(col="tick")
+            + ", taken_at = " + live.format(col="taken_at")
+            + ", payload = " + live.format(col="payload")
+            + ", updated_at = ?"
+            " WHERE id = surface || ':' || kind || ':' || ref AND status = 'done'"
+            " AND EXISTS (SELECT 1 FROM stimuli s2"
+            " WHERE s2.surface || ':' || s2.kind || ':' || s2.ref = stimuli.id"
+            " AND s2.id <> stimuli.id AND s2.status IN ('pending', 'taken'))",
+            (now,),
+        )
+        conn.execute(
+            "UPDATE stimuli SET status = 'done', tick = NULL, taken_at = NULL, updated_at = ?"
             " WHERE id <> surface || ':' || kind || ':' || ref"
             " AND status IN ('pending', 'taken')"
             " AND EXISTS (SELECT 1 FROM stimuli s2"
-            " WHERE s2.id = stimuli.surface || ':' || stimuli.kind || ':' || stimuli.ref)"
+            " WHERE s2.id = stimuli.surface || ':' || stimuli.kind || ':' || stimuli.ref"
+            " AND s2.status IN ('pending', 'taken'))",
+            (now,),
         )
         conn.execute(
             "INSERT OR IGNORE INTO stimuli_migrations (name, at) VALUES (?, ?)",
-            (_MIGRATION, hand.now()),
+            (_MIGRATION, now),
         )
 
 

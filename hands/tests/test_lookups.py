@@ -123,6 +123,11 @@ class LookupTest(Scratch):
 
     def assert_writes_nothing(self, do: str, **fields) -> dict:
         self.look("moltbook_owed")  # every table a read touches exists first
+        # The inbox's one-time id migration runs on its first open, marker
+        # row and all (stimuli._migrate), as schema creation does; counts
+        # must reflect it (a settled duplicate is not pending), so the
+        # inbox is opened here rather than by the lookup under test.
+        stimuli.counts()
         before = _rows(self.root)
         code, out = self.look(do, **fields)
         self.assertEqual(code, 0, out)
