@@ -758,6 +758,14 @@ class TagsAccountWindowTest(unittest.TestCase):
         self.assertFalse(posting_rules.tags_account("https://" + "x" * 260 + " @tinyterminal_", "tinyterminal_"))
         self.assertTrue(posting_rules.tags_account("https://example.com/" + "x" * 260 + " @tinyterminal_", "tinyterminal_"))
 
+    def test_an_internationalized_domain_before_the_tag_counts_as_23(self):
+        # Regression: CodeRabbit on #1113 — the dotted-domain check only
+        # accepted ASCII labels, so a URL on an internationalized host
+        # counted at full length and its tag was refused; X shortens it
+        # to 23 like any other dotted-domain URL.
+        self.assertTrue(posting_rules.tags_account("https://例え.jp/" + "x" * 260 + " @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account("https://example.日本/" + "x" * 260 + " @tinyterminal_", "tinyterminal_"))
+
     def test_a_keycap_before_the_tag_counts_as_two(self):
         # Regression: CodeRabbit on #1113 — a keycap ("1" + VS16 + U+20E3)
         # is one emoji and weighs 2; the fallback counted its three code
@@ -794,3 +802,13 @@ class TagsAccountWindowTest(unittest.TestCase):
         # long link before the tag must not push the tag out of the window.
         text = "https://example.com/" + "x" * 81 + "y" * 170 + " @tinyterminal_"
         self.assertTrue(posting_rules.tags_account(text, "tinyterminal_"))
+
+    def test_a_rejected_scheme_run_stops_counting_past_the_window(self):
+        # Regression: CodeRabbit on #1113 — a run of rejected schemes
+        # ("https://" * 3000) made the count rescan the same token to the
+        # next whitespace at every character, 36M scans for one post. The
+        # count stops as soon as it passes the window: the only caller
+        # asks whether the tag fits, so a longer count is never needed.
+        self.assertEqual(posting_rules._x_length("x" * 300, posting_rules.TAG_WINDOW), 281)
+        self.assertEqual(posting_rules._x_length("x" * 300), 300)
+        self.assertFalse(posting_rules.tags_account(("https://" * 3000) + " @tinyterminal_", "tinyterminal_"))

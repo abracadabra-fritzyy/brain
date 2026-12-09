@@ -224,6 +224,27 @@ def _merge_reference_fields(stored: Mapping[str, Any], newer: Mapping[str, Any])
     return merged
 
 
+def _reference_missing(stored: Any, conversation_id: Any, newer: Mapping[str, Any]) -> bool:
+    """Whether a later copy supplies a reference field the stored copy
+    lacks without already knowing it: the `conversationId` the webhook
+    never sets — a webhook copy that quotes something but carries no
+    conversation id says nothing about which conversation it sits in —
+    or a `quotedId` while the quote is still unknown. A v2 copy with a
+    conversation id and no `quotedId` was asked about its references and
+    has none, so that quote stays known absent (CodeRabbit on #1113)."""
+    if isinstance(stored, str):
+        try:
+            stored = json.loads(stored)
+        except ValueError:
+            stored = None
+    quote_unknown = _quote_unknown(stored, conversation_id)
+    if newer.get("conversationId") is not None:
+        stored_conversation = (stored.get("conversationId") if isinstance(stored, Mapping) else None) or conversation_id
+        if stored_conversation is None:
+            return True
+    return quote_unknown and newer.get("quotedId") is not None
+
+
 def _store(
     conn, me: Mapping[str, Any], post: Mapping[str, Any], counts: dict[str, int], now: float, screen: bool = True
 ) -> None:
@@ -232,8 +253,9 @@ def _store(
     where the judge cannot be reached) a post that would be screened is
     queued `unscreened`, for `screen_queued` to screen in the spine. A later
     copy of a pending — or not yet screened — mention whose stored copy says
-    nothing about what it quotes enriches that copy's reference fields when
-    it carries the quote: otherwise the row waits forever, because the offer
+    nothing about what it quotes, or sits in no conversation it knows of,
+    enriches that copy's reference fields when it carries the quote or the
+    conversation: otherwise the row waits forever, because the offer
     pass leaves it pending and no later copy ever reaches it. Only the
     reference fields move — the stored text is the one that was screened, so
     it stays, and the row keeps its status."""
@@ -241,8 +263,7 @@ def _store(
     if existing:
         for _attempt in range(3):
             if not (existing["status"] in ("pending", "unscreened")
-                    and _quote_unknown(existing["post"], existing["conversation_id"])
-                    and (post.get("quotedId") is not None or post.get("conversationId") is not None)):
+                    and _reference_missing(existing["post"], existing["conversation_id"], post)):
                 break
             # The timeline's v2 shape (or a webhook redelivery) says what
             # the stored copy did not: merge only its reference fields in,

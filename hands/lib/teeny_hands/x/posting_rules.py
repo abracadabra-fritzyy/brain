@@ -1006,6 +1006,20 @@ def _is_one_weight(char: str) -> bool:
     return any(low <= point <= high for low, high in _ONE_WEIGHT)
 
 
+def _domain_label_ok(label: str) -> bool:
+    """Whether one host label is valid: a plain ASCII label matches
+    `[A-Za-z0-9-]+`, and an internationalized label must IDNA-encode to
+    one that does — X shortens a URL on an internationalized host to 23
+    like any other dotted-domain host (CodeRabbit on #1113)."""
+    if not label:
+        return False
+    try:
+        ascii_label = label.encode("idna").decode("ascii")
+    except UnicodeError:
+        return False
+    return re.fullmatch(r"[A-Za-z0-9-]+", ascii_label) is not None
+
+
 def _has_dotted_domain(url: str) -> bool:
     """Whether a URL-looking token carries a host with a dotted domain:
     X shortens only those to 23, and its extractor rejects a scheme with
@@ -1013,7 +1027,7 @@ def _has_dotted_domain(url: str) -> bool:
     host = url.split("://", 1)[1].split("/")[0].split("?")[0].split("#")[0].split(":")[0]
     labels = host.rstrip(".").split(".")
     return (len(labels) >= 2
-            and all(label and re.fullmatch(r"[A-Za-z0-9-]+", label) for label in labels)
+            and all(_domain_label_ok(label) for label in labels)
             and len(labels[-1]) >= 2 and labels[-1].isalpha())
 
 
@@ -1032,15 +1046,21 @@ def _keycap_length(text: str, i: int) -> int:
     return 0
 
 
-def _x_length(text: str) -> int:
+def _x_length(text: str, limit: int | None = None) -> int:
     """How many characters X counts in `text`: each URL 23 (t.co), each
     emoji — a ZWJ sequence, a flag pair, a skin tone, a keycap included —
     2, every other character 1 inside X's one-weight ranges and 2 outside
     them. The text must already be unescaped (`&amp;` is one
-    character for X, five in the raw text)."""
+    character for X, five in the raw text). `limit` caps the count: it
+    stops as soon as it passes `limit`, because the only caller asks
+    whether the tag fits in the window — a rejected scheme token must
+    not rescan the same run to the next whitespace at every character
+    (CodeRabbit on #1113)."""
     length = 0
     i = 0
     while i < len(text):
+        if limit is not None and length > limit:
+            return length
         if text.startswith("http://", i) or text.startswith("https://", i):
             end = i
             while end < len(text) and not text[end].isspace():
@@ -1103,7 +1123,7 @@ def tags_account(text: Any, username: Any, is_reply: bool = False) -> bool:
         # mentions of the accounts named, whatever follows.
         return True
     head = text[prefix.end() if prefix else 0: found.end()]
-    return _x_length(html.unescape(head)) <= TAG_WINDOW
+    return _x_length(html.unescape(head), TAG_WINDOW) <= TAG_WINDOW
 
 
 def check_engaged_first(

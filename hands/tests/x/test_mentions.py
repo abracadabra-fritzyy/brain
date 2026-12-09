@@ -548,6 +548,37 @@ class ReplyableTest(IngestBase):
         self.assertEqual(json.loads(row["post"]).get("quotedId"), "901")
         self.assertEqual(row["status"], "unscreened")
 
+    def test_a_webhook_first_copy_still_gains_the_timeline_conversation_id(self):
+        # Regression: CodeRabbit on #1113 — the webhook stores a copy that
+        # quotes an own post (`quotedId`) but never carries a
+        # `conversationId`, so `_quote_unknown` is false and the enrichment
+        # loop never ran: the timeline copy's conversation id was never
+        # merged, `replyable` could not reach the own root, and ingest
+        # skipped the reply for good. The loop must also run while the
+        # stored copy lacks a reference field the incoming copy supplies.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('c1', 'post', 'my post', 1)")
+        webhook = {"id": "1", "text": "no tag here", "authorId": "7", "authorUsername": "user7",
+                   "quotedId": "901", "inReplyToId": "555", "inReplyToUserId": "8"}
+        conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                     " VALUES ('1', '7', 'user7', NULL, ?, ?, 'pending', 1, 1)",
+                     ("no tag here", json.dumps(webhook)))
+        richer = {
+            "data": [{"id": "1", "author_id": "7", "text": "no tag here", "conversation_id": "c1",
+                      "referenced_tweets": [{"type": "replied_to", "id": "555"}]}],
+            "includes": {"users": [{"id": "7", "username": "user7"}]},
+            "meta": {"newest_id": "1", "result_count": 1},
+        }
+        self.x.route("GET", MENTIONS, richer)
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 1)
+        self.assertEqual(self.statuses(), {"1": "offered"})
+        row = conn.execute("SELECT post, conversation_id FROM x_mentions WHERE id = '1'").fetchone()
+        self.assertEqual(row["conversation_id"], "c1")
+        kept = json.loads(row["post"])
+        self.assertEqual(kept["conversationId"], "c1")
+        self.assertEqual(kept["quotedId"], "901")
+
     def test_an_offer_does_not_overwrite_a_row_reset_while_it_was_offered(self):
         # Regression: tiny-terminal on #1113 — the offer loop's `offered`
         # update had no status guard, so it could overwrite a row the
