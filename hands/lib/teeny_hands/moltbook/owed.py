@@ -69,20 +69,16 @@ def _matching(conn: sqlite3.Connection, cid: str) -> list[tuple[str, str]]:
     the hand answer and decline by the stripped ref, and rows kept before
     `track` normalised ids may still carry the padding: variants that
     strip to the same id are the same comment, resolved here once so
-    `status`, `answered` and `decline` agree. The SQL narrows first (the
-    table only grows); the exact `.strip()` check then decides, since
-    SQLite's trim knows fewer spaces than Python's."""
+    `status`, `answered` and `decline` agree. The trimmed id carries an
+    expression index (rules.SCHEMA), so this stays a SEARCH however long
+    the ledger grows -- `trim()` of the column with no index on that
+    expression scans every row, and this backs `track` and friends on
+    every inbox scan. The exact `.strip()` check then decides."""
     cid = cid.strip()
-    # The trim set is every character Python's strip() removes, not only
-    # the ASCII spaces: a legacy row padded with a no-break space
-    # ("c1\u00a0") must still narrow in, or even a caller supplying that
-    # exact id (stripped to "c1" above) never sees the row.
     rows = [(r["comment_id"], r["status"]) for r in conn.execute(
         "SELECT comment_id, status FROM moltbook_owed"
-        " WHERE comment_id = ? OR trim(comment_id, char(9, 10, 11, 12, 13, 28, 29, 30, 31, 32,"
-        " 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202,"
-        " 8232, 8233, 8239, 8287, 12288)) = ?",
-        (cid, cid),
+        f" WHERE trim(comment_id, {rules.OWED_ID_TRIM}) = ?",
+        (cid,),
     )]
     rows = [row for row in rows if str(row[0]).strip() == cid]
     rows.sort(key=lambda row: row[0] != cid)

@@ -365,6 +365,19 @@ class PaddedIdTest(Scratch):
         owed.track(conn, "c9", OWN, None, "rossum", 1, T0)
         self.assertEqual(sorted(owed_rows()), ["c9\u00a0"])
 
+    def test_the_padded_lookup_searches_an_index_instead_of_scanning(self):
+        # _matching backs track, status, answered, held, released, offered
+        # and offer_again on every inbox scan, and nothing deletes from
+        # moltbook_owed: trim(comment_id) with no index scans the whole
+        # ledger for every comment seen, so the trimmed id carries an
+        # expression index and the lookup must search it.
+        conn = rules.db()
+        plan = [row[3] for row in conn.execute(
+            "EXPLAIN QUERY PLAN SELECT comment_id, status FROM moltbook_owed"
+            f" WHERE trim(comment_id, {rules.OWED_ID_TRIM}) = ?", ("c9",))]
+        self.assertTrue(any("SEARCH" in line and "moltbook_owed_stripped" in line for line in plan), plan)
+        self.assertFalse(any(line.startswith("SCAN") for line in plan), plan)
+
 
 class ReserveTest(Scratch, Refusing):
     """The last comments of the day are kept for answers on Teeny's own

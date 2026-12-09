@@ -84,6 +84,13 @@ DEFAULT_MAX_COMMENT_AGE_HOURS = 6
 #: whether or not its challenge was answered).
 COUNTED = ("posted", "verified", "needs_verification", "verification_failed", "created")
 ACCEPTED = ("posted", "verified")
+#: Every character Python's str.strip() removes, as the SQL char(...) list
+#: trim() takes: a legacy owed row may be padded with any of them (a
+#: no-break space included). owed._matching trims by this set and the
+#: moltbook_owed_stripped index in SCHEMA is built on the same expression,
+#: so the two stay one definition or the lookup stops using the index.
+OWED_ID_TRIM = ("char(9, 10, 11, 12, 13, 28, 29, 30, 31, 32, 133, 160, 5760, 8192, 8193, 8194, 8195,"
+                " 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288)")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS moltbook_posts (
@@ -171,6 +178,13 @@ CREATE TABLE IF NOT EXISTS collabs (
     consent_note TEXT NOT NULL,
     consented_at REAL NOT NULL
 );
+"""
+# The padded-id lookup (owed._matching) trims comment_id, which no index on
+# the column itself can serve: an expression index on the trimmed id, covering
+# the two columns that lookup reads, keeps it a SEARCH as the ledger grows.
+SCHEMA += f"""
+CREATE INDEX IF NOT EXISTS moltbook_owed_stripped
+    ON moltbook_owed (trim(comment_id, {OWED_ID_TRIM}), comment_id, status);
 """
 
 
