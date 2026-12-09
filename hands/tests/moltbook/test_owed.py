@@ -186,6 +186,17 @@ class DeclineTest(InboxCase):
         self.at(T0 + 2 * HOUR)
         self.assertEqual(inbox.scan()["again"], 0)
 
+    def test_a_padded_id_can_be_declined_by_its_stripped_ref(self):
+        # The owed row keeps the id exactly as Moltbook gave it, padding and
+        # all, while the mind sees (and declines by) the stripped ref.
+        conn = rules.db()
+        conn.execute("UPDATE moltbook_owed SET comment_id = ' c1 ' WHERE comment_id = 'c1'")
+        conn.commit()
+        out = owed.decline({"comment_id": "c1", "reason": "spam"})
+        self.assertEqual(out, {"declined": "c1", "reason": "spam"})
+        row = owed_rows()[" c1 "]
+        self.assertEqual((row["status"], row["reason"]), ("declined", "spam"))
+
     def test_only_the_listed_reasons_decline(self):
         with self.assertRaises(hand.HandError):
             owed.decline({"comment_id": "c1", "reason": "busy"})

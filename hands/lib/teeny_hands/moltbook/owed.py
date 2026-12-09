@@ -201,17 +201,25 @@ def decline(body: Any) -> Json:
         raise hand.HandError("a decline's note is text")
     cid = cid.strip()
     conn = rules.db()
-    now = status(conn, cid)
-    if now is None:
+    # The row keeps the id exactly as Moltbook gave it, padding and all,
+    # while the mind declines by the stripped ref it was shown: resolve
+    # every stored id that strips to it, or a padded comment can never be
+    # declined. The exact id first, so a settled exact row is named as such.
+    rows = [(r["comment_id"], r["status"]) for r in
+            conn.execute("SELECT comment_id, status FROM moltbook_owed")]
+    rows = [row for row in rows if str(row[0]).strip() == cid]
+    rows.sort(key=lambda row: row[0] != cid)
+    if not rows:
         raise hand.Refused("no comment on Teeny's own posts by that id waits for an answer", rule="not_owed")
-    if now not in OPEN:
-        raise hand.Refused(f"that comment is already {now}", rule="settled", status=now)
+    open_ids = [stored for stored, now in rows if now in OPEN]
+    if not open_ids:
+        raise hand.Refused(f"that comment is already {rows[0][1]}", rule="settled", status=rows[0][1])
     if hand.dry_run():
         return {"dry_run": True, "would_decline": cid, "reason": reason}
     with hand.transaction(conn):
-        conn.execute(
+        conn.executemany(
             "UPDATE moltbook_owed SET status = 'declined', reason = ?, note = ?, settled_at = ? WHERE comment_id = ?",
-            (reason, (note or "").strip()[:300] or None, hand.now(), cid),
+            [(reason, (note or "").strip()[:300] or None, hand.now(), stored) for stored in open_ids],
         )
     return {"declined": cid, "reason": reason}
 
