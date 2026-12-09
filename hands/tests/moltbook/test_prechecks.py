@@ -252,7 +252,27 @@ class DispatchFilingTest(Case):
         for body in ("solve for $x$", "solve for $X$", "$x$ and $y$"):
             with self.subTest(body=body):
                 self.assertFalse(rules.looks_crypto([body]))
-        for body in ("buy $T now", "buy $t now", "solve for $x$, then buy $T", "behind it is $TINY$"):
+        for body in ("buy $T now", "solve for $x$, then buy $T", "behind it is $TINY$"):
+            with self.subTest(body=body):
+                self.assertTrue(rules.looks_crypto([body]))
+
+    def test_ordinary_math_and_variables_are_not_one_letter_tickers(self):
+        # The one-letter arm caught ordinary text the old pattern let
+        # through, and Reddit refuses anything looks_crypto matches, with
+        # no room allowing it: inline math, subscripts, shell/PHP
+        # variables and a price placeholder are not cashtags. A dollar
+        # inside a word (Ma$e) is not one either, as on the outward
+        # screen. The price: a bare lowercase one-letter cashtag
+        # ("buy $t now") passes too, since it is spelled exactly like a
+        # variable; cashtags are written in capitals, and $T still reads
+        # as crypto.
+        for body in ("let $n=5$ be the count", "the square $x^2$ grows", "where $f(x)$ is flat",
+                     "the sum $x + y$ is even", "let $x_1$ be the first term", "the term $a_n$ tends to zero",
+                     "cat $f", "for $i in the list", "$x = 1 in the script", "a $X/month plan",
+                     "Ma$e reviews a toaster", "buy $t now"):
+            with self.subTest(body=body):
+                self.assertFalse(rules.looks_crypto([body]))
+        for body in ("buy $T now", "buy $T2 now", "behind it is $TINY2", "behind it is $TINY_TOO"):
             with self.subTest(body=body):
                 self.assertTrue(rules.looks_crypto([body]))
 
