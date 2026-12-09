@@ -197,6 +197,31 @@ class DeclineTest(InboxCase):
         row = owed_rows()[" c1 "]
         self.assertEqual((row["status"], row["reason"]), ("declined", "spam"))
 
+    def test_a_row_settled_between_the_check_and_the_update_is_not_declined(self):
+        # answered() lands after decline read the row as waiting but before
+        # its UPDATE writes: the update must not overwrite the settled row.
+        real_dry_run = hand.dry_run
+
+        def settle_then_proceed():
+            conn = rules.db()
+            conn.execute(
+                "UPDATE moltbook_owed SET status = 'answered', answer_id = 'a1'"
+                " WHERE comment_id = 'c1'")
+            conn.commit()
+            return False
+
+        hand.dry_run = settle_then_proceed
+        try:
+            with self.assertRaises(hand.Refused) as caught:
+                owed.decline({"comment_id": "c1", "reason": "spam"})
+        finally:
+            hand.dry_run = real_dry_run
+        self.assertEqual(caught.exception.detail.get("rule"), "settled")
+        self.assertEqual(caught.exception.detail.get("status"), "answered")
+        row = owed_rows()["c1"]
+        self.assertEqual((row["status"], row["answer_id"], row["reason"]),
+                         ("answered", "a1", None))
+
     def test_only_the_listed_reasons_decline(self):
         with self.assertRaises(hand.HandError):
             owed.decline({"comment_id": "c1", "reason": "busy"})

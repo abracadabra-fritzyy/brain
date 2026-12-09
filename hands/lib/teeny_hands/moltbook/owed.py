@@ -216,11 +216,25 @@ def decline(body: Any) -> Json:
         raise hand.Refused(f"that comment is already {rows[0][1]}", rule="settled", status=rows[0][1])
     if hand.dry_run():
         return {"dry_run": True, "would_decline": cid, "reason": reason}
+    # The status guard is in the UPDATE itself, as in held()/released():
+    # the rows were read before this transaction, and a row settled in
+    # between (answered() landing from a scan) must not be overwritten.
+    declined = 0
     with hand.transaction(conn):
-        conn.executemany(
-            "UPDATE moltbook_owed SET status = 'declined', reason = ?, note = ?, settled_at = ? WHERE comment_id = ?",
-            [(reason, (note or "").strip()[:300] or None, hand.now(), stored) for stored in open_ids],
-        )
+        for stored in open_ids:
+            cur = conn.execute(
+                "UPDATE moltbook_owed SET status = 'declined', reason = ?, note = ?, settled_at = ?"
+                " WHERE comment_id = ? AND status IN ('waiting', 'held')",
+                (reason, (note or "").strip()[:300] or None, hand.now(), stored),
+            )
+            declined += cur.rowcount
+    if not declined:
+        rows = [(r["comment_id"], r["status"]) for r in
+                conn.execute("SELECT comment_id, status FROM moltbook_owed")]
+        rows = [row for row in rows if str(row[0]).strip() == cid]
+        rows.sort(key=lambda row: row[0] != cid)
+        now = rows[0][1] if rows else "settled"
+        raise hand.Refused(f"that comment is already {now}", rule="settled", status=now)
     return {"declined": cid, "reason": reason}
 
 
