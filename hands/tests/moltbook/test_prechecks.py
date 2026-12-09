@@ -244,6 +244,18 @@ class DispatchFilingTest(Case):
                 self.assertTrue(rules.looks_crypto([body]))
         self.assertFalse(rules.looks_crypto(["it cost $5 and a tiny shelf"]))
 
+    def test_a_single_letter_in_dollar_math_is_not_a_ticker(self):
+        # "$x$" is inline math, not a one-letter cashtag: the closing
+        # dollar right after the letter makes it a math pair. A bare
+        # one-letter cashtag, and a longer ticker even wrapped in a
+        # second dollar, are still crypto.
+        for body in ("solve for $x$", "solve for $X$", "$x$ and $y$"):
+            with self.subTest(body=body):
+                self.assertFalse(rules.looks_crypto([body]))
+        for body in ("buy $T now", "buy $t now", "solve for $x$, then buy $T", "behind it is $TINY$"):
+            with self.subTest(body=body):
+                self.assertTrue(rules.looks_crypto([body]))
+
     def test_crypto_in_a_room_without_crypto_is_refused_at_filing(self):
         self.thread([node(PARENT)])
         self.submolt("general", allow_crypto=False)
