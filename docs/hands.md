@@ -2688,7 +2688,10 @@ refuses with its `rule`:
 fixed `WALLET_SOL_USD` the operator sets, and ETH at `WALLET_ETH_USD`, rounded up. Set it at or above the
 market price, so a SOL payment counts for at least what it is worth and the
 caps bind early. The core's caps are the same dollars in each asset's atomic
-units, rounded down.
+units, rounded down. Every wallet dollar setting (`WALLET_MAX_*_USD`,
+`WALLET_SOL_USD`, `WALLET_ETH_USD`) is a plain amount like `10` or `0.05`:
+an underscored or exponent value such as `5_0` or `5e1` is an error
+(`rule: caps`), never $50.
 
 **Then the core**, under the `wallet-pay` lock: the ledger row is written
 `pending` first, then `wallet_prepare_transfer` (a quote that must match the

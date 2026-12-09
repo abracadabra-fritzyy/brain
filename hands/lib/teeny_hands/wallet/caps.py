@@ -35,11 +35,14 @@ WALLET_ETH_USD. USDC counts one for one, on every chain.
 
 Every amount is held as whole micro-dollars (10^-6) or the asset's atomic
 units, never a float. A cap that is missing, zero, unreadable or above its
-ceiling is an error, never a default: a typo must not lift a cap.
+ceiling is an error, never a default: a typo must not lift a cap. The dollar
+settings are plain amounts (`10`, `0.05`): an underscored or exponent value
+such as `5_0` or `5e1` is an error, not $50.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from decimal import Decimal, DecimalException
 from typing import Mapping
@@ -195,12 +198,21 @@ def dollars_to_micro(raw: object, what: str) -> int:
         raise CapsError(f"{what} has more than 6 decimals") from None
 
 
+_PLAIN = re.compile(r"[0-9]+(\.[0-9]+)?")
+
+
 def _dollars(env: Mapping[str, str], key: str, required: bool) -> int | None:
     raw = (env.get(key) or "").strip()
     if not raw:
         if required:
             raise CapsError(f"{key} is not set")
         return None
+    # Plain digits only, as in rent/surplus/x402 settings: Decimal reads
+    # underscores, exponents, signs and Unicode digits, so 5_0 or 5e1
+    # would silently load as a $50 cap. `[0-9]` (not `\d`) because `\d`
+    # also matches Unicode digits, which Decimal would read.
+    if not _PLAIN.fullmatch(raw):
+        raise CapsError(f"{key} must be a plain amount like 10 or 0.05")
     micro = dollars_to_micro(raw, key)
     if micro <= 0:
         raise CapsError(f"{key} must be above zero")

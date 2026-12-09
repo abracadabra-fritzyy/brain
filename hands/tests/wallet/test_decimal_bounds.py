@@ -43,3 +43,40 @@ class DecimalBoundsTest(unittest.TestCase):
         self.assertEqual(pay.amount_raw("0.000001", "USDC"), 1)
         self.assertEqual(pay.amount_raw("0.000000001", "SOL"), 1)
         self.assertEqual(pay.amount_raw("0.000000000000000001", "ETH"), 1)
+
+
+class PlainCapAmountTest(unittest.TestCase):
+    """The WALLET_* dollar settings are plain amounts, like rent's and
+    surplus/x402's: Decimal also reads underscores, exponents, signs and
+    Unicode digits, so 5_0 or 5e1 would silently load as a $50 cap."""
+
+    def env(self, **over):
+        env = {
+            "WALLET_MAX_PER_TX_USD": "5",
+            "WALLET_MAX_PER_DAY_USD": "100",
+            "WALLET_MAX_PER_RECIPIENT_WEEK_USD": "100",
+            "WALLET_SOL_USD": "200",
+        }
+        env.update(over)
+        return env
+
+    def test_plain_amounts_still_load(self):
+        caps = wallet_caps.load(self.env(
+            WALLET_MAX_PER_TX_USD="0.05", WALLET_SOL_USD="200.5",
+            WALLET_MAX_X402_PER_REQUEST_USD="1",
+            WALLET_MAX_X402_PER_DAY_USD="10"))
+        self.assertEqual(caps.per_tx_micro, 50_000)
+        self.assertEqual(caps.sol_usd_micro, 200_500_000)
+        self.assertEqual(caps.x402_request_micro, 1_000_000)
+
+    def test_underscored_and_exponent_caps_are_an_error(self):
+        for key in ("WALLET_MAX_PER_TX_USD", "WALLET_SOL_USD",
+                    "WALLET_MAX_X402_PER_REQUEST_USD"):
+            for value in ("5_0", "5e1", "5E1", "+5", ".5", "5.", "٥"):
+                over = {key: value}
+                if key == "WALLET_MAX_X402_PER_REQUEST_USD":
+                    over["WALLET_MAX_X402_PER_DAY_USD"] = "10"
+                with self.assertRaises(wallet_caps.CapsError,
+                                       msg=f"{key}={value}") as caught:
+                    wallet_caps.load(self.env(**over))
+                self.assertIn(key, str(caught.exception))
