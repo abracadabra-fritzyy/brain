@@ -510,6 +510,44 @@ class ReplyableTest(IngestBase):
                         {}, 1)
         self.assertEqual(self.statuses(), {"1": "offered"})
 
+    def test_an_enrichment_does_not_drop_a_concurrent_writers_references(self):
+        # Regression: CodeRabbit on #1113 — the timeline (spine) and the
+        # webhook (xhook container) both read the same stored copy, and
+        # each merges from it. When the timeline lands first with a
+        # conversation id the webhook copy does not carry, the webhook's
+        # UPDATE from the stale copy overwrote the timeline's enrichment
+        # with conversation_id NULL. The UPDATE must bind to the post
+        # value the SELECT read, and on no rows re-read and merge again
+        # from the fresh copy, so the other writer's enrichment survives.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                     " VALUES ('1', 'u', 'ana', NULL, 'no tag here', ?, 'unscreened', 1, 1)",
+                     (json.dumps({"id": "1", "text": "no tag here"}),))
+        real_quote_unknown = mentions._quote_unknown
+
+        def quote_unknown(post, conversation_id=None):
+            # The timeline lands its enrichment while `_store` is looking
+            # at the stale copy.
+            other = mentions._db()
+            try:
+                enriched = {"id": "1", "text": "no tag here", "quotedId": "901", "conversationId": "c1"}
+                other.execute("UPDATE x_mentions SET post = ?, conversation_id = 'c1', updated_at = 2 WHERE id = '1'",
+                              (json.dumps(enriched),))
+            finally:
+                other.close()
+            return real_quote_unknown(post, conversation_id)
+
+        mentions._quote_unknown = quote_unknown
+        self.addCleanup(setattr, mentions, "_quote_unknown", real_quote_unknown)
+        mentions._store(conn, {"id": "1000"},
+                        {"id": "1", "text": "no tag here", "quotedId": "901"},
+                        {}, 1)
+        row = conn.execute("SELECT post, conversation_id, status FROM x_mentions WHERE id = '1'").fetchone()
+        self.assertEqual(row["conversation_id"], "c1")
+        self.assertEqual(json.loads(row["post"]).get("conversationId"), "c1")
+        self.assertEqual(json.loads(row["post"]).get("quotedId"), "901")
+        self.assertEqual(row["status"], "unscreened")
+
     def test_an_offer_does_not_overwrite_a_row_reset_while_it_was_offered(self):
         # Regression: tiny-terminal on #1113 — the offer loop's `offered`
         # update had no status guard, so it could overwrite a row the

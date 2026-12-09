@@ -134,14 +134,16 @@ def replyable(conn: sqlite3.Connection, text: Any, conversation_id: Any = None, 
     post answers or quotes one of the account's own posts, or sits in a
     conversation rooted at one (the gate's ledger steps, which look in
     `x_posts`). A mention that fails all of these can never be answered by
-    reply. `post` is the stored post (a dict or its JSON)."""
-    if rules.tags_account(text, _username()):
-        return True
+    reply. `post` is the stored post (a dict or its JSON); a reply's leading
+    @mentions do not count toward its 280, an original post's do, so the
+    post is read before the tag test (CodeRabbit on #1113)."""
     if isinstance(post, str):
         try:
             post = json.loads(post)
         except ValueError:
             post = None
+    if rules.tags_account(text, _username(), is_reply=bool((post or {}).get("inReplyToId"))):
+        return True
     mine = {str(i) for i in ((post or {}).get("inReplyToId"), (post or {}).get("quotedId")) if i}
     if conversation_id and str(conversation_id) != str(post_id or ""):
         mine.add(str(conversation_id))
@@ -237,9 +239,11 @@ def _store(
     it stays, and the row keeps its status."""
     existing = conn.execute("SELECT post, conversation_id, status FROM x_mentions WHERE id = ?", (post["id"],)).fetchone()
     if existing:
-        if (existing["status"] in ("pending", "unscreened")
-                and _quote_unknown(existing["post"], existing["conversation_id"])
-                and (post.get("quotedId") is not None or post.get("conversationId") is not None)):
+        for _attempt in range(3):
+            if not (existing["status"] in ("pending", "unscreened")
+                    and _quote_unknown(existing["post"], existing["conversation_id"])
+                    and (post.get("quotedId") is not None or post.get("conversationId") is not None)):
+                break
             # The timeline's v2 shape (or a webhook redelivery) says what
             # the stored copy did not: merge only its reference fields in,
             # so the offer pass in this same run can decide the row —
@@ -253,7 +257,14 @@ def _store(
             # update is guarded on the status the SELECT read: the webhook
             # takes no lock, so ingest may have decided the row in between,
             # and a decided row must not go back to `unscreened` to be
-            # screened and offered a second time.
+            # screened and offered a second time. It is also bound to the
+            # post value the SELECT read: the timeline and the webhook run
+            # in different processes and both merge from the same stored
+            # copy, so without the binding the second writer's stale merge
+            # would overwrite the first writer's enrichment — a webhook
+            # copy without a conversation id clearing the timeline's. On
+            # no rows the fresh copy is read again and merged from, so the
+            # other writer's enrichment survives (CodeRabbit on #1113).
             try:
                 stored_post = json.loads(existing["post"])
             except ValueError:
@@ -263,10 +274,15 @@ def _store(
             else:
                 # A stored copy that cannot be read has nothing to keep.
                 merged = dict(post)
-            conn.execute(
-                "UPDATE x_mentions SET post = ?, conversation_id = ?, updated_at = ? WHERE id = ? AND status IN ('pending', 'unscreened')",
-                (json.dumps(merged, ensure_ascii=False), merged.get("conversationId"), now, post["id"]),
+            cur = conn.execute(
+                "UPDATE x_mentions SET post = ?, conversation_id = ?, updated_at = ? WHERE id = ? AND status IN ('pending', 'unscreened') AND post = ?",
+                (json.dumps(merged, ensure_ascii=False), merged.get("conversationId"), now, post["id"], existing["post"]),
             )
+            if cur.rowcount:
+                break
+            existing = conn.execute("SELECT post, conversation_id, status FROM x_mentions WHERE id = ?", (post["id"],)).fetchone()
+            if not existing:
+                break
         return
     status, note, hold_id = "pending", None, None
     if post.get("authorId") == me["id"]:

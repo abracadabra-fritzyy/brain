@@ -724,13 +724,57 @@ class TagsAccountWindowTest(unittest.TestCase):
         # so in a busy thread the account's handle can sit past index 280
         # in Python characters and still be a tag X counts.
         prefix = " ".join(f"@user{i:02d}" for i in range(35))
-        self.assertTrue(posting_rules.tags_account(prefix + " @tinyterminal_ great point", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account(prefix + " @tinyterminal_ great point", "tinyterminal_", is_reply=True))
 
     def test_a_tag_after_the_reply_mention_prefix_counts_within_280(self):
         # Same rule, the tag after the prefix: only the words past the
         # prefix count, so a tag past 280 raw characters still counts.
         prefix = " ".join(f"@user{i:02d}" for i in range(35))
-        self.assertTrue(posting_rules.tags_account(prefix + " some words here @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account(prefix + " some words here @tinyterminal_", "tinyterminal_", is_reply=True))
+
+    def test_leading_mentions_count_on_an_original_post(self):
+        # Regression: CodeRabbit on #1113 — the leading-mention exclusion
+        # is only for replies, where X auto-fills them. On an original post
+        # a leading run of @mentions counts toward the 280, so the same
+        # text that counts as a tag in a reply does not count here.
+        prefix = " ".join(f"@user{i:02d}" for i in range(35))
+        self.assertFalse(posting_rules.tags_account(prefix + " @tinyterminal_ great point", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account(prefix + " @tinyterminal_ great point", "tinyterminal_", is_reply=True))
+
+    def test_a_guillemet_before_the_tag_counts_as_one(self):
+        # Regression: CodeRabbit on #1113 — the emoji range U+00A9–U+00AE
+        # swept in « (U+00AB), which is not an emoji and weighs 1, so a
+        # post at exactly 280 lost its tag. Only © and ® weigh 2 there.
+        self.assertTrue(posting_rules.tags_account("x" * 264 + "« @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account("x" * 264 + "ª @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account("x" * 263 + "© @tinyterminal_", "tinyterminal_"))
+        self.assertFalse(posting_rules.tags_account("x" * 264 + "© @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account("x" * 263 + "® @tinyterminal_", "tinyterminal_"))
+
+    def test_a_url_without_a_domain_counts_at_full_length(self):
+        # Regression: CodeRabbit on #1113 — "https://" + 260 characters
+        # with no dot is no URL, so X does not shorten it to 23; the gate
+        # counted 38 and admitted a post X weighs at 283.
+        self.assertFalse(posting_rules.tags_account("https://" + "x" * 260 + " @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account("https://example.com/" + "x" * 260 + " @tinyterminal_", "tinyterminal_"))
+
+    def test_a_keycap_before_the_tag_counts_as_two(self):
+        # Regression: CodeRabbit on #1113 — a keycap ("1" + VS16 + U+20E3)
+        # is one emoji and weighs 2; the fallback counted its three code
+        # points separately, so a post at exactly 280 lost its tag. A
+        # plain digit still weighs 1.
+        self.assertTrue(posting_rules.tags_account("x" * 263 + "1\uFE0F\u20E3 @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account("x" * 263 + "#\uFE0F\u20E3 @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account("x" * 264 + "1 @tinyterminal_", "tinyterminal_"))
+        self.assertFalse(posting_rules.tags_account("x" * 265 + "1 @tinyterminal_", "tinyterminal_"))
+
+    def test_cjk_before_the_tag_counts_as_two(self):
+        # Regression: CodeRabbit on #1113 — X weighs every character
+        # outside its one-weight ranges as 2, so CJK text weighs double
+        # what the old count-one-each fallback said, and a tag past 280
+        # in X's count must not qualify.
+        self.assertFalse(posting_rules.tags_account("漢" * 134 + " @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account("漢" * 132 + " @tinyterminal_", "tinyterminal_"))
 
     def test_an_ampersand_entity_before_the_tag_counts_as_one_character(self):
         # Regression: tiny-terminal on #1113 — v2 `text` is HTML-escaped,

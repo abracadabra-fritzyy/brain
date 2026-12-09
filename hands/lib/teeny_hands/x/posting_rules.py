@@ -975,9 +975,12 @@ _MENTION_PREFIX = re.compile(r"(?:@[A-Za-z0-9_]{1,15} )+")
 
 
 #: The code-point ranges that start an emoji. X weighs the whole emoji — a
-#: ZWJ sequence, a flag pair, a skin tone included — as 2 characters.
+#: ZWJ sequence, a flag pair, a skin tone included — as 2 characters. Only
+#: © (U+00A9) and ® (U+00AE) weigh 2 in the Latin-1 range: the whole
+#: U+00A9–U+00AE interval also swept in « (U+00AB), ª and ¬, which weigh 1
+#: (CodeRabbit on #1113).
 _EMOJI_BASE = (
-    (0x00A9, 0x00AE), (0x203C, 0x203C), (0x2049, 0x2049), (0x2122, 0x2122), (0x2139, 0x2139),
+    (0x00A9, 0x00A9), (0x00AE, 0x00AE), (0x203C, 0x203C), (0x2049, 0x2049), (0x2122, 0x2122), (0x2139, 0x2139),
     (0x2194, 0x21AA), (0x231A, 0x23FF), (0x2600, 0x27BF), (0x2B00, 0x2BFF),
     (0x3030, 0x3030), (0x303D, 0x303D), (0x3297, 0x3297), (0x3299, 0x3299),
     (0x1F000, 0x1FAFF), (0x1F1E6, 0x1F1FF),
@@ -989,19 +992,65 @@ def _is_emoji_base(char: str) -> bool:
     return any(low <= point <= high for low, high in _EMOJI_BASE)
 
 
+#: The code-point ranges X weighs as 1 (twitter-text's weighted length):
+#: everything outside them weighs 2 by default — CJK included. Emoji are
+#: weighed by the emoji branch, URLs by the URL branch, so this is only the
+#: fallback for ordinary characters (CodeRabbit on #1113).
+_ONE_WEIGHT = (
+    (0x0000, 0x10FF), (0x2000, 0x200D), (0x2010, 0x201F), (0x2032, 0x2037),
+)
+
+
+def _is_one_weight(char: str) -> bool:
+    point = ord(char)
+    return any(low <= point <= high for low, high in _ONE_WEIGHT)
+
+
+def _has_dotted_domain(url: str) -> bool:
+    """Whether a URL-looking token carries a host with a dotted domain:
+    X shortens only those to 23, and its extractor rejects a scheme with
+    nothing but a bare run behind it (CodeRabbit on #1113)."""
+    host = url.split("://", 1)[1].split("/")[0].split("?")[0].split("#")[0].split(":")[0]
+    labels = host.rstrip(".").split(".")
+    return (len(labels) >= 2
+            and all(label and re.fullmatch(r"[A-Za-z0-9-]+", label) for label in labels)
+            and len(labels[-1]) >= 2 and labels[-1].isalpha())
+
+
+def _keycap_length(text: str, i: int) -> int:
+    """How many code points the keycap sequence at `i` spans, or 0 when the
+    character there starts none: a digit, `#` or `*`, an optional VS16,
+    then U+20E3. X weighs the whole keycap as one emoji, 2 (CodeRabbit
+    on #1113)."""
+    if text[i] not in "0123456789#*":
+        return 0
+    j = i + 1
+    if j < len(text) and ord(text[j]) == 0xFE0F:
+        j += 1
+    if j < len(text) and ord(text[j]) == 0x20E3:
+        return j + 1 - i
+    return 0
+
+
 def _x_length(text: str) -> int:
     """How many characters X counts in `text`: each URL 23 (t.co), each
-    emoji — a ZWJ sequence, a flag pair, a skin tone included — 2, every
-    other character 1. The text must already be unescaped (`&amp;` is one
+    emoji — a ZWJ sequence, a flag pair, a skin tone, a keycap included —
+    2, every other character 1 inside X's one-weight ranges and 2 outside
+    them. The text must already be unescaped (`&amp;` is one
     character for X, five in the raw text)."""
     length = 0
     i = 0
     while i < len(text):
         if text.startswith("http://", i) or text.startswith("https://", i):
-            while i < len(text) and not text[i].isspace():
-                i += 1
-            length += 23
-            continue
+            end = i
+            while end < len(text) and not text[end].isspace():
+                end += 1
+            if _has_dotted_domain(text[i:end]):
+                length += 23
+                i = end
+                continue
+            # Not a URL X would shorten: fall through and count it
+            # character by character like any other text.
         char = text[i]
         if _is_emoji_base(char):
             i += 1
@@ -1017,12 +1066,17 @@ def _x_length(text: str) -> int:
                     break
             length += 2
             continue
-        length += 1
+        keycap = _keycap_length(text, i)
+        if keycap:
+            length += 2
+            i += keycap
+            continue
+        length += 1 if _is_one_weight(char) else 2
         i += 1
     return length
 
 
-def tags_account(text: Any, username: Any) -> bool:
+def tags_account(text: Any, username: Any, is_reply: bool = False) -> bool:
     """Whether `text` tags @username. The one test for "this post summoned the
     account by name", shared by the reply gate and the mentions queue, so a
     mention the queue offers is one the gate will accept. The tag counts
@@ -1034,14 +1088,16 @@ def tags_account(text: Any, username: Any) -> bool:
     count for X's reply check. The match runs against the full text and is
     measured, not sliced: slicing first let a handle cut short by the slice
     match as a shorter account (a tag of @tinyterminal__fan past the window
-    matched @tinyterminal_)."""
+    matched @tinyterminal_). The leading-mention exclusion applies only
+    when `is_reply`: on an original post a leading run of @mentions counts
+    toward the 280 like any other characters (CodeRabbit on #1113)."""
     if not username:
         return False
     text = str(text or "")
     found = re.search(rf"(?<![A-Za-z0-9_])@{re.escape(str(username))}(?![A-Za-z0-9_])", text, re.IGNORECASE)
     if found is None:
         return False
-    prefix = _MENTION_PREFIX.match(text)
+    prefix = _MENTION_PREFIX.match(text) if is_reply else None
     if prefix and found.start() < prefix.end():
         # The tag is one of the leading @mentions: X counts those as
         # mentions of the accounts named, whatever follows.
@@ -1082,7 +1138,7 @@ def check_engaged_first(
     if me and target.get("inReplyToUserId") == me:
         return
     username = account.get("username")
-    if tags_account(target.get("text"), username):
+    if tags_account(target.get("text"), username, is_reply=bool(target.get("inReplyToId"))):
         return
     root = target.get("conversationId")
     # The ledger answers without a read, so it goes before the paid quote
