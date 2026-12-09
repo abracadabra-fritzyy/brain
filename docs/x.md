@@ -34,18 +34,25 @@ outcome records and writes it to `state/home/work/reply-target-warm.json`;
 `check` answers whether one reply may go out: it allows own-thread replies
 and warm authors, and allows a cold reply while the day's cold spend is
 under the cold budget — 10 a UTC day by default — recording the spend when
-`--commit` is passed. When the warm list is missing, corrupt or over 24h
-old, `check` still allows own-thread replies and refuses every cold or
-warm reply until the next rebuild succeeds. The spend lives in
+`--commit` is passed. The spend lives in
 `state/home/work/reply-target-spend.json`, one count per UTC day, days
 older than 14 pruned.
 
 No prompt line calls `check`: the speaking agents that carry CONTEXT.md
-have no tools, so `hands/x reply` calls it before a cold reply goes out,
-with my id from the account it already identified — that is where the
-budget is enforced. The hourly rebuild is held for now: the box jail
-cannot read the outcome records in `state/hands.db`, so there is no
-`reply-target-warm` job in `brain/cron.toml` until the operator gives
-the tool a read route (a broker lookup, or an unboxed export into
-`state/home/work/`). Until then the list is rebuilt by hand with
-`warm --source <hands.db>`.
+have no tools, so `hands/x reply` enforces the budget before a cold reply
+goes out — that is where it is enforced. The deciding check lives in the
+hand library (`hands/lib/teeny_hands/x/reply_target.py`, the same files
+and spend format as the tool's `check`), never by running the home/ tool
+from the hand: nothing under `home/` runs with a key or the hand's file
+access. A committed slot is refunded when the send definitively does not
+go out (the GIF cannot attach, or X answers a plain 4xx and the reply may
+be retried), so failed sends cannot eat the day's budget.
+
+The hourly rebuild is held for now: the box jail cannot read the outcome
+records in `state/hands.db`, so there is no `reply-target-warm` job in
+`brain/cron.toml` until the operator gives the tool a read route (a
+broker lookup, or an unboxed export into `state/home/work/`). Until then
+the list is rebuilt by hand with `warm --source <hands.db>` (which writes
+`state/home/work/`, where the hand reads it), and a missing, corrupt or
+over-24h-old list falls back to the existing `cold_reply_share` cap
+instead of refusing every cold reply until the next rebuild.

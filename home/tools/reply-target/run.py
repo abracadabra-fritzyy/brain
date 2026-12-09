@@ -26,15 +26,18 @@ Issue #984. Two subcommands:
         spend is under --cold-budget (default 10), and --commit records the
         spend. Prints
         {"ok": bool, "reason": "own-thread|warm|cold-budget|budget-spent|
-        stale-list", "cold_used": N, "cold_budget": N, "day": "YYYY-MM-DD"}.
+        cold-share-fallback", "cold_used": N, "cold_budget": N, "day": "YYYY-MM-DD"}.
 
         Exit codes: 0 allowed; 1 skip this reply; 2 bad arguments (usage on
         stderr, nothing spent), including when my X id cannot be
         determined from --me, REPLY_TARGET_ME, warm.json or whoami; 3 the
-        warm list is missing, corrupt or over 24h old (cold and warm
-        replies are refused; own-thread replies are still allowed), or
-        the counter could not be written (a cold reply is never allowed
-        when its spend could not be recorded).
+        counter could not be written (a cold reply is never allowed when
+        its spend could not be recorded). A warm list that is missing,
+        corrupt or over 24h old answers ok with reason
+        "cold-share-fallback" and spends nothing: nothing rebuilds the
+        list on a schedule yet, so the hand's cold_reply_share cap
+        governs cold replies until a fresh list exists, instead of every
+        cold reply being refused 24h after a manual rebuild.
 
         The spend lives in state/home/work/reply-target-spend.json: cold
         replies committed per UTC day, reset at the day boundary, days older
@@ -47,22 +50,25 @@ REPLY_TARGET_ME, from the "me" in warm.json, or from `hands/x whoami`
 (best effort: it needs the X key, so it fails quietly in the box). When
 none of those resolves it, `check` exits 2 instead of deciding the
 own-thread rule wrong: an own-thread reply must never be refused as
-stale-list only because my id is unknown.
+a stale list only because my id is unknown.
 REPLY_TARGET_WARM_FILE and REPLY_TARGET_SPEND_FILE override the state
 files (tests). The tool is stdlib only and runs with `python3 -I`.
 
-`hands/x reply` calls `check` before a cold reply goes out (see
-hands/lib/teeny_hands/x/publish.py), with --me from the account it
-already identified, so the budget is enforced where replies are sent
-rather than by a prompt line no agent can act on.
+`hands/x reply` enforces the same budget before a cold reply goes out,
+but the deciding check lives in the hand library
+(hands/lib/teeny_hands/x/reply_target.py, same files and spend format):
+nothing under home/ may run with the hand's environment or file access,
+so the hand never executes this script. This tool's `check` remains the
+boxed/manual probe of the same rules; `warm` is what rebuilds the list.
 
 Two honest limits, see the PR body: the box jail cannot read
 state/hands.db, so there is no hourly boxed `warm` in brain/cron.toml
 yet — the job is held until the operator gives the tool a read route
 (a broker lookup, or an unboxed export into state/home/work/). Until
-then the list is rebuilt by hand (`warm --source <hands.db>`), and
-`check` keeps refusing cold and warm replies on a stale list, exactly
-as the issue specifies, while own-thread replies are still allowed.
+then the list is rebuilt by hand (`warm --source <hands.db>`, which
+writes state/home/work/ where the hand reads it), and a missing or
+stale list falls back to the hand's cold_reply_share cap instead of
+refusing every cold reply.
 The cron line, when the read route exists, is
 `bin/box reply-target warm days=30 json`: cron policy only runs
 scripts under bin/, so the issue's literal `home/tools/...` command
@@ -117,14 +123,28 @@ def _repo_root() -> Path:
 
 
 def work_dir() -> Path:
-    """state/home/work: where a tool may write, shared with the mind."""
+    """state/home/work: where a tool may write, shared with the mind.
+
+    Boxed, TEENY_CLI is <state/home>/bin/teeny and work/ sits beside
+    bin/. By hand (the manual rebuild docs/x.md describes, from the
+    checkout root) neither that nor REPLY_TARGET_HOME is set, so the
+    default is the checkout's state/home/work -- where the hand reads
+    the list -- never <cwd>/work. TEENY_STATE names the state dir,
+    TEENY_ROOT the checkout root.
+    """
     override = os.environ.get("REPLY_TARGET_HOME")
     if override:
         return Path(override)
     cli = os.environ.get("TEENY_CLI")
     if cli:
         return Path(os.path.dirname(cli)).parent / "work"
-    return Path.cwd() / "work"
+    state = os.environ.get("TEENY_STATE")
+    if state:
+        return Path(state) / "home" / "work"
+    root = os.environ.get("TEENY_ROOT")
+    if root:
+        return Path(root) / "state" / "home" / "work"
+    return _repo_root() / "state" / "home" / "work"
 
 
 def warm_path() -> Path:
@@ -141,10 +161,12 @@ def hands_db_path(source: str | None) -> Path:
     """The outcome records: --source, TEENY_STATE, TEENY_ROOT, the checkout."""
     if source:
         return Path(source)
-    for base in (os.environ.get("TEENY_STATE"),
-                 os.environ.get("TEENY_ROOT")):
-        if base:
-            return Path(base) / "hands.db"
+    state = os.environ.get("TEENY_STATE")
+    if state:
+        return Path(state) / "hands.db"
+    root = os.environ.get("TEENY_ROOT")
+    if root:
+        return Path(root) / "state" / "hands.db"
     return _repo_root() / "state" / "hands.db"
 
 
@@ -507,7 +529,7 @@ def cmd_check(argv: list[str]) -> int:
     me = resolve_me(args, warm_me)
     if me is None:
         # Without my own id the own-thread rule cannot be decided: a reply
-        # in my own thread would be refused as stale-list when the list is
+        # in my own thread would be decided wrong when the list is
         # missing, though the issue says it is always allowed. Refuse to
         # decide instead of deciding wrong.
         raise UsageError("cannot tell my X id: pass --me <id> "
@@ -517,9 +539,12 @@ def cmd_check(argv: list[str]) -> int:
         print(json.dumps(_answer(True, "own-thread", used, budget, day)))
         return 0
     if warm is None:
-        print(json.dumps(_answer(False, "stale-list", used, budget, day,
+        # Nothing rebuilds the list on a schedule yet: fall back to the
+        # hand's cold_reply_share cap and spend no slot, instead of
+        # refusing every cold reply until a manual rebuild.
+        print(json.dumps(_answer(True, "cold-share-fallback", used, budget, day,
                                  error="warm list is missing, corrupt or over 24h old")))
-        return 3
+        return 0
     if author in warm:
         print(json.dumps(_answer(True, "warm", used, budget, day)))
         return 0

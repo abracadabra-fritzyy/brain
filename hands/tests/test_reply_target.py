@@ -235,24 +235,28 @@ class ReplyTargetTest(unittest.TestCase):
 
     # --- check: stale lists ------------------------------------------------------
 
-    def test_a_missing_warm_list_refuses_cold_replies_with_exit_three(self):
+    def test_a_missing_warm_list_falls_back_instead_of_refusing(self):
+        # Nothing rebuilds the list on a schedule yet: a missing list must
+        # not refuse every cold reply. check allows it under the hand's
+        # cold_reply_share cap and spends no budget slot.
         proc = self.check(DAVE, CAROL, "--commit")
-        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
         out = json.loads(proc.stdout)
-        self.assertFalse(out["ok"])
-        self.assertEqual(out["reason"], "stale-list")
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["reason"], "cold-share-fallback")
+        self.assertFalse(os.path.exists(self.spend_file))
 
-    def test_a_corrupt_warm_list_refuses_cold_replies_with_exit_three(self):
+    def test_a_corrupt_warm_list_falls_back_instead_of_refusing(self):
         Path(self.warm_file).write_text("{not json")
         proc = self.check(DAVE, CAROL, "--commit")
-        self.assertEqual(proc.returncode, 3, proc.stderr)
-        self.assertEqual(json.loads(proc.stdout)["reason"], "stale-list")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["reason"], "cold-share-fallback")
 
-    def test_a_warm_list_over_24h_old_refuses_cold_replies(self):
+    def test_a_warm_list_over_24h_old_falls_back_instead_of_refusing(self):
         self.write_warm([ALICE], built_at=self.now - 25 * 3600)
         proc = self.check(DAVE, CAROL, "--commit")
-        self.assertEqual(proc.returncode, 3, proc.stderr)
-        self.assertEqual(json.loads(proc.stdout)["reason"], "stale-list")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["reason"], "cold-share-fallback")
         # But a warm author on a list under 24h old is still allowed.
         self.write_warm([ALICE], built_at=self.now - 23 * 3600)
         proc = self.check(ALICE, DAVE)
@@ -265,7 +269,7 @@ class ReplyTargetTest(unittest.TestCase):
         # No --me, no warm list to take "me" from, and whoami cannot run:
         # the own-thread rule cannot be decided, so check refuses to
         # decide (exit 2) instead of refusing an own-thread reply as
-        # stale-list. TEENY_HANDS points nowhere so whoami fails at once.
+        # wrong. TEENY_HANDS points nowhere so whoami fails at once.
         proc = self.run_tool(
             "check", "--author", DAVE, "--root-author", ME, "--commit",
             "--json",
@@ -369,12 +373,29 @@ class ReplyTargetTest(unittest.TestCase):
         out = json.loads(proc.stdout)
         self.assertFalse(out["ok"])
 
+    def test_warm_by_hand_writes_where_the_hand_reads(self):
+        # The manual rebuild docs/x.md describes, from the checkout root
+        # with no REPLY_TARGET_HOME / TEENY_CLI: the list must land in
+        # state/home/work, where the hand reads it, not <cwd>/work.
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+               "TEENY_ROOT": str(self.dir)}
+        proc = subprocess.run(
+            [sys.executable, "-I", str(TOOL), "warm", "--source", self.db, "--json"],
+            capture_output=True, text=True, timeout=120, env=env, cwd=self.dir)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(json.loads(proc.stdout)["ok"])
+        saved = self.dir / "state" / "home" / "work" / "reply-target-warm.json"
+        self.assertTrue(saved.is_file(), list(self.dir.rglob("reply-target-warm.json")))
+        self.assertEqual(json.loads(saved.read_text())["warm"], [ALICE, BOB])
+        self.assertFalse((self.dir / "work" / "reply-target-warm.json").exists())
+
     # --- the wiring -------------------------------------------------------------------
 
     def test_context_and_docs_carry_the_tool(self):
         # No prompt line can call this tool: the speaking agents that carry
         # CONTEXT.md have no tools, so the line that used to be there is
-        # gone, and hands/x reply calls check instead. The hourly rebuild
+        # gone, and hands/x reply enforces the budget in the hand library
+        # instead. The hourly rebuild
         # is held too: the box jail cannot read the outcome records, so no
         # reply-target-warm job is in cron.toml until the operator gives
         # the tool a read route.

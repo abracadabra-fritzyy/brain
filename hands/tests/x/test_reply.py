@@ -47,12 +47,12 @@ class Replying(Scratch):
     def seed_reply_target(self, warm=(), built_at=None):
         """A fresh warm list in the scratch state, as hands/x reply's gate reads it.
 
-        The tool runs on real time, not the hand's pinned clock, so built_at
-        defaults to now. Returns the work dir.
+        The gate lives in the hand library and reads the hand's clock, so
+        built_at defaults to the pinned T0. Returns the work dir.
         """
         work = self.root / "state" / "home" / "work"
         work.mkdir(parents=True, exist_ok=True)
-        at = built_at if built_at is not None else dt.datetime.now(dt.timezone.utc)
+        at = built_at if built_at is not None else dt.datetime.fromtimestamp(T0, dt.timezone.utc)
         (work / "reply-target-warm.json").write_text(json.dumps(
             {"built_at": at.strftime("%Y-%m-%dT%H:%M:%SZ"), "days": 30,
              "warm": list(warm), "source_rows": 0, "me": "1000"}))
@@ -337,12 +337,17 @@ class ColdReplyReserveTest(Replying):
 
 
 class ReplyTargetGateTest(Replying):
-    """#984: hands/x reply calls the reply-target check on a cold reply.
+    """#984: hands/x reply runs the reply-target check on a cold reply.
 
-    The gate runs with the other caps, under the replying lock: a cold
-    reply goes out only while the day's cold budget allows it, and the
-    spend is recorded before X is called. A reply that is not cold skips
-    the gate entirely, so a missing warm list never blocks my own threads.
+    The check lives in the hand library (x/reply_target.py), never as a
+    subprocess into home/: nothing under home/ may run with the hand's
+    keys. The gate runs with the other caps, under the replying lock: a
+    cold reply goes out only while the day's cold budget allows it, the
+    spend is recorded before X is called, and a send X definitively
+    refuses refunds it. A missing or stale warm list falls back to the
+    cold_reply_share cap (already checked) instead of refusing every
+    cold reply until a rebuild that nothing schedules yet. A reply that
+    is not cold skips the gate entirely.
     """
 
     settings = {"REPLY_MIN_INTERVAL_MS": "0", "REPLY_MAX_INTERVAL_MS": "0"}
@@ -355,7 +360,7 @@ class ReplyTargetGateTest(Replying):
         })
 
     def today(self) -> str:
-        return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+        return dt.datetime.fromtimestamp(T0, dt.timezone.utc).strftime("%Y-%m-%d")
 
     def test_a_cold_reply_is_allowed_and_spends_one_slot(self):
         self.cold("30")
@@ -363,24 +368,53 @@ class ReplyTargetGateTest(Replying):
         self.assertEqual(len(self.posted()), 1)
         self.assertEqual(self.reply_target_spend(), {self.today(): 1})
 
-    def test_a_cold_reply_is_refused_when_the_warm_list_is_missing(self):
+    def test_a_missing_warm_list_falls_back_to_the_cold_share_cap(self):
+        # Nothing rebuilds the list on a schedule yet, so refusing every
+        # cold reply on a missing list would stop cold replies 24h after
+        # every manual rebuild. The cold_reply_share cap, checked just
+        # before the gate, governs until a fresh list exists; no budget
+        # slot is spent, because no warm/cold call could be made.
         (self.root / "state" / "home" / "work" / "reply-target-warm.json").unlink()
         self.cold("30")
-        with self.assertRaises(hand.Refused) as caught:
-            publish.reply("30", {"text": "a cold answer"})
-        detail = caught.exception.detail
-        self.assertEqual(detail["rule"], "reply_target")
-        self.assertEqual(detail["budget_reason"], "stale-list")
-        self.assertEqual(self.posted(), [])
+        self.assertEqual(publish.reply("30", {"text": "a cold answer"})["id"], "99")
+        self.assertEqual(len(self.posted()), 1)
         self.assertEqual(self.reply_target_spend(), {})
 
-    def test_a_cold_reply_is_refused_when_the_warm_list_is_stale(self):
-        self.seed_reply_target(built_at=dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=25))
+    def test_a_stale_warm_list_falls_back_to_the_cold_share_cap(self):
+        self.seed_reply_target(built_at=dt.datetime.fromtimestamp(T0, dt.timezone.utc) - dt.timedelta(hours=25))
         self.cold("30")
-        with self.assertRaises(hand.Refused) as caught:
+        self.assertEqual(publish.reply("30", {"text": "a cold answer"})["id"], "99")
+        self.assertEqual(len(self.posted()), 1)
+        self.assertEqual(self.reply_target_spend(), {})
+
+    def test_a_cold_send_x_refuses_refunds_the_budget_slot(self):
+        # The spend is committed before X is called; a plain 4xx releases
+        # the reply claim for a retry, so it must refund the slot too, or
+        # repeated failed sends eat the day's budget with nothing out.
+        self.cold("30")
+        self.x.route("POST", "/2/tweets", {"title": "Bad Request"}, status=400)
+        with self.assertRaises(XError):
             publish.reply("30", {"text": "a cold answer"})
-        self.assertEqual(caught.exception.detail["budget_reason"], "stale-list")
+        self.assertEqual(self.reply_target_spend(), {self.today(): 0})
+        self.x.route("POST", "/2/tweets", {"data": {"id": "99"}}, status=201)
+        self.assertEqual(publish.reply("30", {"text": "a cold answer"})["id"], "99")
+        self.assertEqual(self.reply_target_spend(), {self.today(): 1})
+
+    def test_a_cold_reply_whose_gif_cannot_attach_refunds_the_slot(self):
+        self.cold("30")
+        with self.assertRaises(hand.Refused):
+            publish.reply("30", {"text": "a cold answer", "gif_id": "abc"})
         self.assertEqual(self.posted(), [])
+        self.assertEqual(self.reply_target_spend(), {self.today(): 0})
+
+    def test_the_gate_refuses_a_target_without_an_author_id_cleanly(self):
+        # Never a HandError ("called wrong"): a clean, final Refused.
+        from teeny_hands.x import reply_target
+
+        with self.assertRaises(hand.Refused) as caught:
+            reply_target.check("", "900", "1000", commit=True)
+        self.assertEqual(caught.exception.detail["rule"], "reply_target")
+        self.assertEqual(self.reply_target_spend(), {})
 
     def test_the_eleventh_cold_reply_is_refused(self):
         self.write_reply_target_spend({self.today(): 10})
