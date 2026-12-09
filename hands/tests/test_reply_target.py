@@ -192,6 +192,25 @@ class ReplyTargetTest(unittest.TestCase):
         saved = json.loads(Path(self.warm_file).read_text())
         self.assertEqual(saved["warm"], [ALICE])
 
+    def test_warm_counts_a_v11_answer_by_its_parent(self):
+        # A webhook answer in the v1.1 shape has no conversation_id and
+        # a raw "Wed Oct 10 ..." created_at; its stored parent names
+        # my post p1, so DAVE answered me inside the window and is
+        # warm, exactly as the hand's gate reads it.
+        conn = sqlite3.connect(self.db)
+        answered = dt.datetime.fromtimestamp(self.now - DAY, dt.timezone.utc)
+        conn.execute(
+            "INSERT INTO x_mentions VALUES ('m-v11',?, 'dave',NULL,?, 'hi', ?,"
+            " 'replied', NULL, NULL, ?, ?)",
+            (DAVE, answered.strftime("%a %b %d %H:%M:%S +0000 %Y"),
+             json.dumps({"inReplyToId": "p1"}), self.now - DAY, self.now - DAY))
+        conn.commit()
+        conn.close()
+        proc = self.warm()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        saved = json.loads(Path(self.warm_file).read_text())
+        self.assertEqual(saved["warm"], [ALICE, BOB, DAVE])
+
     def test_warm_without_records_exits_three_and_keeps_the_old_list(self):
         self.write_warm([ALICE])
         before = Path(self.warm_file).read_text()

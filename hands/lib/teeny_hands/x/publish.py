@@ -370,30 +370,46 @@ def thread(body: Any, x: XApi | None = None) -> Json:
     return {"id": ids[0], "kind": "thread", "sent": len(ids), "ids": ids, "posts": texts}
 
 
-def _root_author(conn: sqlite3.Connection, target: Mapping[str, Any]) -> str:
+def _root_author(conn: sqlite3.Connection, target: Mapping[str, Any],
+                 account: Mapping[str, Any], reads: Any = None) -> str:
     """The author of the thread's root post, for the reply-target check.
 
-    The conversation's root, from the mentions ledger when it is there;
-    the post being answered when it is the root; otherwise its author.
-    The check only uses it for the own-thread rule, and a reply this gate
-    sees is already cold by the ledger's say, so an unknown root reads as
-    its author rather than being guessed.
+    The post being answered when it is the root; my own id when the root
+    is in my post ledger; the mentions ledger's author when it is there.
+    A root in neither ledger is resolved through X (`reads`, the read
+    cache, so a root the engaged-first check already read is free):
+    `post` can publish a root and then fail to record it, and
+    substituting the target's author for that unknown root charged an
+    own-thread reply to the cold budget, or refused it once the budget
+    was spent. A root X no longer shows, or a read that fails, falls
+    back to the target's author: the engaged-first check has already
+    qualified this reply, so a budget classification must not block it
+    on a root read, and treating the thread as somebody else's is the
+    conservative side for a budget (at worst a slot is spent, or the
+    reply waits for the budget like any cold one).
     """
     post_id = str(target.get("id") or "")
     root_id = str(target.get("conversationId") or post_id)
     if root_id and root_id != post_id:
         try:
+            if conn.execute("SELECT 1 FROM x_posts WHERE id = ?", (root_id,)).fetchone():
+                return str(account.get("id") or "")
             row = conn.execute(
                 "SELECT author_id FROM x_mentions WHERE id = ?", (root_id,)).fetchone()
         except sqlite3.Error:
             row = None
         if row and row[0]:
             return str(row[0])
+        if reads is not None:
+            author = _author_of(reads, root_id)
+            if author:
+                return str(author)
     return str(target.get("authorId") or "")
 
 
 def _check_reply_target(conn: sqlite3.Connection, target: Mapping[str, Any],
-                        account: Mapping[str, Any], *, commit: bool) -> dict[str, Any]:
+                        account: Mapping[str, Any], *, commit: bool,
+                        root_author: str) -> dict[str, Any]:
     """The reply-target budget (#984) on a cold reply, before it goes out.
 
     Decided in the hand library (x/reply_target.py), never by running
@@ -407,7 +423,7 @@ def _check_reply_target(conn: sqlite3.Connection, target: Mapping[str, Any],
     environment variable moves them.
     """
     return reply_target.check(
-        conn, str(target.get("authorId") or ""), _root_author(conn, target),
+        conn, str(target.get("authorId") or ""), root_author,
         str(account.get("id") or ""), commit=commit)
 
 
@@ -483,20 +499,39 @@ def reply(to: str, body: Any, x: XApi | None = None, *, approved: bool = False) 
     live = not hand.dry_run()
     rules.check_engaged_first(conn, target, account, lambda post_id: _author_of(reads, post_id, strict=True), _quote_read(x))
     rules.check_attachments(conn, media_ids, gif_id, live=live)
+    if live:
+        # The writer's own configuration (twitr writes with no linked
+        # account named) is a definite pre-send failure: validate it
+        # before the gate reserves a slot or the reply is claimed, so
+        # that HandError leaves neither behind. A media reply routes
+        # to the X API and needs no twitr account. An arbitrary
+        # HandError from the writer later still refunds nothing.
+        check_writer = getattr(x, "check_writer", None)
+        if callable(check_writer):
+            check_writer(media=bool(media_ids or gif_id))
     # Classify from X's target and the local ledgers, before the lock: the
     # reserve must not depend on a model saying whether a reply is cold.
-    cold = rules.cold_reply(conn, target, account)
     # The budget gate runs on every reply in somebody else's thread,
     # not only cold ones: answered_author's lifetime exemption is for
     # the cap reserve, while the gate's warmth window is 30 days, so
-    # an author who answered long ago still spends a budget slot.
+    # an author who answered long ago still spends a budget slot. When
+    # the ledgers call it somebody else's thread, resolve the root's
+    # author first: a root missing from both ledgers can still be mine
+    # (recording it failed after it went out), and that reply is an
+    # own-thread conversation for the reserve and the gate alike.
     budgeted = rules.budgeted_reply(conn, target, account)
+    root_author = _root_author(conn, target, account, reads) if budgeted else ""
+    if budgeted:
+        budgeted = rules.budgeted_reply(conn, target, account, root_author)
+    cold = rules.cold_reply(conn, target, account, root_author or None)
     with hand.lock("replying"):
         rules.check_not_replied(conn, to)
         rules.check_pacing(conn)
         rules.check_reply_cap(conn, cold=cold)
         rules.check_link_budget(conn, text)
-        gate = _check_reply_target(conn, target, account, commit=live) if budgeted else None
+        gate = (_check_reply_target(conn, target, account, commit=live,
+                                    root_author=root_author)
+                if budgeted else None)
         if not live:
             return _dry(text, "reply", in_reply_to=to)
         try:

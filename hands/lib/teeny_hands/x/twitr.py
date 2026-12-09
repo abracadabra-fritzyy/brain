@@ -370,9 +370,18 @@ class TwitrApi:
 
     # --- raw writes (only teeny_hands.x.publish reaches these) -----------------------------
 
-    def _write(self, action: str, fields: Mapping[str, Any], key: str) -> Json:
-        if not self.account:
+    def check_writer(self, *, media: bool = False) -> None:
+        """Whether a write could go out at all, checked before the caller
+        reserves anything for it: with no linked account named, every
+        twitr write is a definite pre-send failure, and discovering that
+        after a budget slot was spent and a reply claimed would leave
+        both behind. `media` writes route to the X API instead (see
+        `Routed`), so they need no twitr account."""
+        if not media and not self.account:
             raise hand.HandError("TWITR_ACCOUNT (or X_BOT_USERNAME) is not set: twitr writes need the linked handle")
+
+    def _write(self, action: str, fields: Mapping[str, Any], key: str) -> Json:
+        self.check_writer()
         body = {"action": action, "account": self.account, **fields}
         return self.tool("x_write", body, WRITE, idempotency=key)
 
@@ -445,6 +454,13 @@ class Routed:
         """The X API itself, for the one read whose answer twitr's post shape
         cannot carry (which post a post quotes)."""
         return self._x
+
+    def check_writer(self, *, media: bool = False) -> None:
+        """The routed writer's pre-send configuration check: only a
+        twitr-routed write (writes on, no media) needs the linked
+        account; a media write goes to the X API."""
+        if self._writes:
+            self._twitr.check_writer(media=media)
 
     def __getattr__(self, name: str) -> Any:
         if name in self.READS and self._reads:

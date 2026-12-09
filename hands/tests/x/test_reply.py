@@ -592,6 +592,85 @@ class ReplyTargetGateTest(Replying):
         self.assertEqual(self.x.writes(), [])
         self.assertEqual(self.reply_target_spend(), {})
 
+    def test_an_own_root_missing_from_both_ledgers_is_not_charged(self):
+        # post() can publish a root and then fail to record it, so the
+        # root is in neither x_posts nor x_mentions. The target tags the
+        # account, so the engaged-first check never reads the root; the
+        # budget classification must resolve the root's author itself
+        # instead of substituting the target's author, or an own-thread
+        # reply spends a cold slot -- or is refused once they are gone.
+        self.write_reply_target_spend({self.today(): 10})
+        self.cold("30")
+        self.x.route("GET", "/2/tweets/900",
+                     target("900", author_id="1000", username="tinyterminal_"))
+        self.assertEqual(publish.reply("30", {"text": "continuing my thread"})["id"], "99")
+        self.assertEqual(len(self.posted()), 1)
+        self.assertEqual(self.reply_target_spend(), {self.today(): 10})
+
+    def test_a_writer_without_its_account_spends_no_slot_and_claims_nothing(self):
+        # X_TWITR_WRITES on with TWITR_ACCOUNT and X_BOT_USERNAME unset:
+        # reads still work through X, but the routed writer cannot send.
+        # That configuration is validated before the gate reserves a
+        # slot or the reply is claimed, so the definite pre-send
+        # HandError leaves neither behind. (An arbitrary HandError from
+        # the writer still refunds nothing.)
+        self.configure(X_TWITR_WRITES="1")
+        self.cold("30")
+        with self.assertRaises(hand.HandError) as caught:
+            publish.reply("30", {"text": "a cold answer"})
+        self.assertIn("TWITR_ACCOUNT", str(caught.exception))
+        self.assertEqual(self.posted(), [])
+        self.assertEqual(self.reply_target_spend(), {})
+        self.assertEqual(self.table("x_replies"), [])
+
+    def test_a_v11_answer_to_my_old_post_makes_the_author_warm(self):
+        # The webhook's v1.1 shape stores no conversation_id and keeps
+        # the raw "Wed Oct 10 ..." created_at; the stored post still
+        # names its parent. An answer whose parent is one of my posts
+        # (here an old one, answered an hour ago) counts as warm, and
+        # the v1.1 stamp parses -- seen_at alone never would.
+        conn = hand.db()
+        conn.executescript(posting_rules.SCHEMA + mentions.SCHEMA)
+        posting_rules.record_post(conn, "mine-old", "post", "my old post",
+                                  created_at=T0 - 40 * 86400)
+        answered = dt.datetime.fromtimestamp(T0 - HOUR, dt.timezone.utc)
+        conn.execute(
+            "INSERT INTO x_mentions (id, author_id, conversation_id,"
+            " created_at, text, post, status, seen_at, updated_at)"
+            " VALUES ('v11-answer', '42', NULL, ?, 'gm', ?, 'new', ?, ?)",
+            (answered.strftime("%a %b %d %H:%M:%S +0000 %Y"),
+             json.dumps({"inReplyToId": "mine-old"}), T0 - HOUR, T0 - HOUR))
+        conn.commit()
+        conn.close()
+        self.write_reply_target_spend({self.today(): 10})
+        self.cold("30")
+        self.assertEqual(publish.reply("30", {"text": "good to see you again"})["id"], "99")
+        self.assertEqual(len(self.posted()), 1)
+        self.assertEqual(self.reply_target_spend(), {self.today(): 10})
+
+    def test_an_answer_with_an_unparsable_stamp_is_not_warm(self):
+        # The parent names my post and the row was seen an hour ago,
+        # but its created_at does not parse: ingestion time is not
+        # evidence of warmth, so the author stays cold.
+        conn = hand.db()
+        conn.executescript(posting_rules.SCHEMA + mentions.SCHEMA)
+        posting_rules.record_post(conn, "mine-old", "post", "my old post",
+                                  created_at=T0 - 40 * 86400)
+        conn.execute(
+            "INSERT INTO x_mentions (id, author_id, conversation_id,"
+            " created_at, text, post, status, seen_at, updated_at)"
+            " VALUES ('bad-stamp', '42', NULL, 'not a stamp', 'gm', ?,"
+            " 'new', ?, ?)",
+            (json.dumps({"inReplyToId": "mine-old"}), T0 - HOUR, T0 - HOUR))
+        conn.commit()
+        conn.close()
+        self.write_reply_target_spend({self.today(): 10})
+        self.cold("30")
+        with self.assertRaises(hand.Refused) as caught:
+            publish.reply("30", {"text": "a cold answer"})
+        self.assertEqual(caught.exception.detail["budget_reason"], "budget-spent")
+        self.assertEqual(self.posted(), [])
+
     def test_a_dry_run_still_refuses_when_the_budget_is_spent(self):
         self.configure(DRY_RUN="1")
         self.write_reply_target_spend({self.today(): 10})

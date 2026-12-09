@@ -51,9 +51,10 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import json
 import re
 import sqlite3
-from typing import Any
+from typing import Any, Mapping
 
 from .. import hand
 
@@ -76,14 +77,34 @@ def _epoch(value: Any) -> float | None:
     if isinstance(value, (int, float)):
         return float(value) / 1000 if value > 1e11 else float(value)
     if isinstance(value, str) and value:
+        text = value.strip()
         try:
-            when = dt.datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            when = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
         except ValueError:
-            return None
+            # The webhook's v1.1 shape keeps X's raw stamp
+            # ("Wed Oct 10 20:19:24 +0000 2018") on the stored row.
+            try:
+                when = dt.datetime.strptime(text, "%a %b %d %H:%M:%S %z %Y")
+            except ValueError:
+                return None
         if when.tzinfo is None:
             when = when.replace(tzinfo=dt.timezone.utc)
         return when.timestamp()
     return None
+
+
+def _parent_id(post: Any) -> str:
+    """The post a stored mention answers, from its kept post JSON: the
+    v1.1 webhook shape carries no conversation_id, but it does carry
+    `inReplyToId`, so the parent is how such an answer is placed."""
+    if isinstance(post, str):
+        try:
+            post = json.loads(post)
+        except ValueError:
+            return ""
+    if isinstance(post, Mapping):
+        return str(post.get("inReplyToId") or "")
+    return ""
 
 
 def _is_warm(conn: sqlite3.Connection, author: str, now: float) -> bool | None:
@@ -95,18 +116,30 @@ def _is_warm(conn: sqlite3.Connection, author: str, now: float) -> bool | None:
     authors are the accounts in its conversation's mentions after it
     went out; a reply's warm author is the account it answered, when
     that account answered again in the same conversation after my
-    reply. A thread's first post counts as one of my posts.
+    reply. A thread's first post counts as one of my posts. An answer
+    whose stored parent (`inReplyToId`) is one of my posts or replies
+    also counts, whenever it was stored: the webhook's v1.1 shape
+    carries no conversation_id, so the parent is the only placement
+    such a row has, and ingestion never repairs it.
     """
     since = now - WARM_DAYS * 86400.0
     try:
         mentions = conn.execute(
-            "SELECT id, conversation_id, created_at FROM x_mentions"
+            "SELECT id, conversation_id, created_at, post FROM x_mentions"
             " WHERE author_id = ?", (author,)).fetchall()
+        parents = {parent for parent in
+                   (_parent_id(row[3]) for row in mentions) if parent}
         # The window is on the answer, not on my post: a recent answer
         # to an old post is warm, so my posts are not bounded below by
         # `since` -- only to the ones this author's mentions can answer
-        # (their conversations, and the mentions my replies answered),
-        # plus the recent ones.
+        # (their conversations, the mentions my replies answered, and
+        # the parents their stored posts name), plus the recent ones.
+        parent_clause = ""
+        parent_args: tuple[str, ...] = ()
+        if parents:
+            parent_clause = (" OR id IN (%s)"
+                             % ",".join("?" * len(parents)))
+            parent_args = tuple(sorted(parents))
         mine = conn.execute(
             "SELECT id, kind, created_at, in_reply_to FROM x_posts"
             " WHERE created_at < ?"
@@ -115,13 +148,29 @@ def _is_warm(conn: sqlite3.Connection, author: str, now: float) -> bool | None:
             "      OR id IN (SELECT conversation_id FROM x_mentions"
             "                WHERE author_id = ?)"
             "      OR in_reply_to IN (SELECT id FROM x_mentions"
-            "                         WHERE author_id = ?))",
-            (now, since, author, author)).fetchall()
+            "                         WHERE author_id = ?)"
+            + parent_clause + ")",
+            (now, since, author, author) + parent_args).fetchall()
     except sqlite3.Error:
         return None
     by_id = {str(row[0]): row for row in mentions}
+    # When the author wrote each answer (created_at, in either stamp
+    # shape), never when the ledger ingested it (seen_at): a backstop
+    # discovering an older mention after my reply is not an answer to
+    # it, and an unparsable stamp is not evidence of warmth.
+    answers = [(str(row[0]),
+                str(row[1]) if row[1] is not None else None,
+                _epoch(row[2]), _parent_id(row[3])) for row in mentions]
     for post_id, kind, created_at, in_reply_to in mine:
         at = float(created_at)
+        # An answer naming this post or reply as its parent, written
+        # after it went out (a reply's answer strictly after, as in
+        # the conversation rule below) and inside the window.
+        if any(parent == str(post_id) and when is not None
+               and (at < when if kind == "reply" else at <= when)
+               and since <= when < now
+               for _id, _conv, when, parent in answers):
+            return True
         if kind == "reply":
             if not in_reply_to:
                 continue
@@ -129,24 +178,19 @@ def _is_warm(conn: sqlite3.Connection, author: str, now: float) -> bool | None:
             if target is None or target[1] is None:
                 continue  # my reply answered someone else, or unplaceable
             conv = str(target[1])
-            # When the author wrote the answer (created_at), never when
-            # the ledger ingested it (seen_at): a backstop discovering
-            # an older mention after my reply is not an answer to it.
-            if any(str(row[0]) != str(in_reply_to)
-                   and row[1] is not None and str(row[1]) == conv
-                   and (when := _epoch(row[2])) is not None
+            if any(mention_id != str(in_reply_to)
+                   and mention_conv == conv
+                   and when is not None
                    and at < when and since <= when < now
-                   for row in mentions):
+                   for mention_id, mention_conv, when, _parent in answers):
                 return True
         else:
-            for row in mentions:
-                if row[1] is None or str(row[1]) != str(post_id):
-                    continue
-                when = _epoch(row[2])
-                if when is not None and at <= when and since <= when < now:
-                    return True
+            if any(mention_conv == str(post_id)
+                   and when is not None
+                   and at <= when and since <= when < now
+                   for _id, mention_conv, when, _parent in answers):
+                return True
     return False
-
 
 def _used(conn: sqlite3.Connection, day: str) -> int:
     try:

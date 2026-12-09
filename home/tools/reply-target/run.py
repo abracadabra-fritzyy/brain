@@ -194,20 +194,39 @@ def _today() -> str:
 
 
 def _epoch(value) -> float | None:
-    """An epoch (seconds, or ms) or an ISO timestamp, else None."""
+    """An epoch (seconds, or ms), an ISO timestamp, or the webhook's
+    v1.1 stamp ("Wed Oct 10 20:19:24 +0000 2018"), else None."""
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
         return float(value) / 1000 if value > 1e11 else float(value)
     if isinstance(value, str) and value:
+        text = value.strip()
         try:
-            when = dt.datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            when = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
         except ValueError:
-            return None
+            try:
+                when = dt.datetime.strptime(text, "%a %b %d %H:%M:%S %z %Y")
+            except ValueError:
+                return None
         if when.tzinfo is None:
             when = when.replace(tzinfo=dt.timezone.utc)
         return when.timestamp()
     return None
+
+
+def _parent_id(post) -> str:
+    """The post a stored mention answers, from its kept post JSON: the
+    v1.1 webhook shape carries no conversation_id, but it does carry
+    `inReplyToId`, so the parent is how such an answer is placed."""
+    if isinstance(post, str):
+        try:
+            post = json.loads(post)
+        except ValueError:
+            return ""
+    if isinstance(post, dict):
+        return str(post.get("inReplyToId") or "")
+    return ""
 
 
 def _parse_args(argv: list[str], flags: set[str], values: set[str]) -> dict[str, str | bool]:
@@ -335,7 +354,11 @@ def read_warm_authors(db: Path, days: int, now: float) -> tuple[set[str], int, s
     in its conversation's mentions after it went out; a reply's warm author
     is the account it answered, when that account answered again in the
     same conversation after my reply. A thread's first post counts as one
-    of my posts, as the issue's "one of my posts" reads.
+    of my posts, as the issue's "one of my posts" reads. An answer whose
+    stored parent (`inReplyToId`) is one of my posts or replies also
+    counts: the webhook's v1.1 shape carries no conversation_id, so the
+    parent is the only placement such a row has. This is the same rule
+    the hand's gate reads (x/reply_target.py).
     """
     since = now - days * DAY
     conn = _connect(db)
@@ -356,9 +379,29 @@ def read_warm_authors(db: Path, days: int, now: float) -> tuple[set[str], int, s
         except sqlite3.Error as exc:
             raise RecordsError(f"outcome records cannot be read: {exc}") from None
         source_rows = sum(1 for row in rows if float(row[2]) >= since)
+        try:
+            stored = conn.execute(
+                "SELECT author_id, created_at, post FROM x_mentions").fetchall()
+        except sqlite3.Error as exc:
+            raise RecordsError(f"outcome records cannot be read: {exc}") from None
+        by_parent: dict[str, list[tuple[str, float | None]]] = {}
+        for author_id, created, post in stored:
+            parent = _parent_id(post)
+            if parent and author_id:
+                by_parent.setdefault(parent, []).append(
+                    (str(author_id), _epoch(created)))
         warm: set[str] = set()
         for post_id, kind, created_at, in_reply_to in rows:
             at = float(created_at)
+            # An answer naming this post or reply as its parent, written
+            # after it went out and inside the window. When the author
+            # wrote it (created_at), never seen_at; an unparsable stamp
+            # is not evidence of warmth.
+            for author_id, when in by_parent.get(str(post_id), ()):
+                if (when is not None
+                        and (at < when if kind == "reply" else at <= when)
+                        and since <= when < now):
+                    warm.add(author_id)
             if kind == "reply":
                 if not in_reply_to:
                     continue
