@@ -162,6 +162,26 @@ class ClaimTest(Scratch):
     def test_nothing_waiting_is_an_answer(self):
         self.assertEqual(queue.next_task(), {"task": None, "reason": "no task is waiting"})
 
+    def test_a_turned_away_report_resumes_even_a_stale_claim(self):
+        # The run did report; the desk turned its report away. That claim is
+        # resumed for the fix, not released as abandoned -- even when the run
+        # took longer than the stale cutoff, and even on its second attempt,
+        # where releasing it would fail the task outright.
+        tid = self.add()["task_id"]
+        queue.next_task()
+        conn = queue.db()
+        conn.execute("UPDATE browser_tasks SET attempts = 2 WHERE id = ?", (tid,))
+        conn.commit()
+        conn.close()
+        os.environ["TEENY_NOW"] = str(T0 + queue.STALE_CLAIM_SECONDS + 60)
+        offer = queue.next_task(turned_away=True)["task"]
+        self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
+        row = queue.listing()["tasks"][0]
+        self.assertEqual((row["status"], row["attempts"]), ("claimed", 2))
+        # The resumed claim starts now, so the next desk pass does not read
+        # the run that left the turned-away report as an unreported one.
+        self.assertEqual(row["claimed_at"], T0 + queue.STALE_CLAIM_SECONDS + 60)
+
     def test_a_stale_claim_goes_back_once_then_fails(self):
         tid = self.add()["task_id"]
         queue.next_task()

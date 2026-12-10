@@ -456,6 +456,14 @@ def next_task(turned_away: bool = False) -> Json:
             with hand.transaction(conn):
                 cutoff = hand.now() - STALE_CLAIM_SECONDS
                 for tid, attempts, since in claims:
+                    if turned_away:
+                        # The run did report, however long it took: the claim
+                        # is resumed for the fix, never released as abandoned.
+                        # It starts again now, so the next desk pass does not
+                        # read that run as one that ended without a report.
+                        conn.execute("UPDATE browser_tasks SET claimed_at = ? WHERE id = ?",
+                                     (hand.now(), tid))
+                        continue
                     ended = ended_by[tid]
                     if ended is None and since >= cutoff:
                         continue
