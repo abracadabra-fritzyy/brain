@@ -458,11 +458,11 @@ def next_task(turned_away: bool = False) -> Json:
                 for tid, attempts, since in claims:
                     if turned_away:
                         # The run did report, however long it took: the claim
-                        # is resumed for the fix, never released as abandoned.
-                        # It starts again now, so the next desk pass does not
-                        # read that run as one that ended without a report.
-                        conn.execute("UPDATE browser_tasks SET claimed_at = ? WHERE id = ?",
-                                     (hand.now(), tid))
+                        # is resumed for the fix, not released as abandoned
+                        # on this pass. claimed_at stays at the original
+                        # claim, so the stale cutoff still bounds a claim
+                        # whose reports keep being turned away, and
+                        # _captured still keeps that run's pictures.
                         continue
                     ended = ended_by[tid]
                     if ended is None and since >= cutoff:

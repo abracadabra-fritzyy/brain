@@ -178,9 +178,31 @@ class ClaimTest(Scratch):
         self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
         row = queue.listing()["tasks"][0]
         self.assertEqual((row["status"], row["attempts"]), ("claimed", 2))
-        # The resumed claim starts now, so the next desk pass does not read
-        # the run that left the turned-away report as an unreported one.
-        self.assertEqual(row["claimed_at"], T0 + queue.STALE_CLAIM_SECONDS + 60)
+        # The claim keeps its original time: only this pass skips the
+        # stale release, so the cutoff still bounds the claim and
+        # _captured still keeps the turned-away run's pictures.
+        self.assertEqual(row["claimed_at"], T0)
+
+    def test_a_claim_whose_reports_keep_being_turned_away_still_goes_stale(self):
+        # Skipping the release on the pass that turned the report away
+        # must not make the claim immortal: with claimed_at left at the
+        # original claim, the next pass that turns nothing away applies
+        # the stale cutoff from that claim, fails the second-attempt
+        # task, and the queue moves on to the waiting one.
+        tid = self.add()["task_id"]
+        waiting = self.add(goal="the next one")["task_id"]
+        queue.next_task()
+        conn = queue.db()
+        conn.execute("UPDATE browser_tasks SET attempts = 2 WHERE id = ?", (tid,))
+        conn.commit()
+        conn.close()
+        os.environ["TEENY_NOW"] = str(T0 + queue.STALE_CLAIM_SECONDS + 60)
+        offer = queue.next_task(turned_away=True)["task"]
+        self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
+        offer = queue.next_task()["task"]
+        self.assertEqual(offer["task_id"], waiting)
+        row = [t for t in queue.listing()["tasks"] if t["id"] == tid][0]
+        self.assertEqual(row["status"], "failed")
 
     def test_a_stale_claim_goes_back_once_then_fails(self):
         tid = self.add()["task_id"]
@@ -281,6 +303,22 @@ class BrowserPicturesTest(Scratch):
         self.assertEqual((self.root / out["screenshots"][1]).read_bytes(), PNG)
         self.assertEqual(queue.listing("ok")["tasks"][0]["screenshots"], out["screenshots"])
         self.assertEqual(list((self.root / "state" / "browser" / "screenshots").iterdir()), [])
+
+    def test_pictures_from_a_turned_away_run_are_kept(self):
+        # The desk turned the run's report away before _captured ran, so
+        # its pictures are still in the captures folder. Resuming the
+        # claim must not move claimed_at past them: when the next report
+        # lands, they are kept, not unlinked as an older run's leftovers.
+        task = self.claimed()
+        tid = task["task_id"]
+        self.picture("1789369260000-000001.png", T0 + 60)
+        os.environ["TEENY_NOW"] = str(T0 + 3600)
+        offer = queue.next_task(turned_away=True)["task"]
+        self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
+        out = queue.done({"task_id": tid, "outcome": "ok", "notes": "fixed"})
+        self.assertEqual(out["screenshots"],
+                         [f"state/media/tasks/{tid}/page-1789369260000-000001.png"])
+        self.assertTrue((self.root / out["screenshots"][0]).is_file())
 
     def test_pictures_from_before_the_claim_are_dropped(self):
         task = self.claimed()
