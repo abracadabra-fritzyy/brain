@@ -101,6 +101,10 @@ _DOMAIN = re.compile(r"^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+
 #: A claim older than this is abandoned: the operator run that took it ended
 #: without reporting. It goes back to pending once, then fails.
 STALE_CLAIM_SECONDS = 2 * 3600
+#: How many times a claim may be resumed after the desk turned its report
+#: away. Each resume gets its own stale window (`resumed_at`); past this
+#: many, a turned-away report no longer saves the claim.
+MAX_RESUMES = 2
 #: The cron job that runs the operator, as the core's storage names it.
 OPERATOR_JOB = "teeny.operator"
 MAX_PENDING = 50
@@ -182,6 +186,8 @@ CREATE TABLE IF NOT EXISTS browser_tasks (
     attempts    INTEGER NOT NULL DEFAULT 0,
     created_at  REAL NOT NULL,
     claimed_at  REAL,
+    resumed_at  REAL,
+    resumes     INTEGER NOT NULL DEFAULT 0,
     finished_at REAL,
     notes       TEXT,
     screenshots TEXT,
@@ -215,6 +221,8 @@ _CODE_COLUMNS = (
     ("code_waits", "INTEGER NOT NULL DEFAULT 0"),
     ("text", "TEXT"),
     ("resolved_by", "TEXT"),
+    ("resumed_at", "REAL"),
+    ("resumes", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 
@@ -450,19 +458,34 @@ def next_task(turned_away: bool = False) -> Json:
         conn = db()
         try:
             # The core's storage is read before the write transaction opens.
-            claims = [(row["id"], row["attempts"], float(row["claimed_at"] or 0)) for row in conn.execute(
-                "SELECT id, attempts, claimed_at FROM browser_tasks WHERE status = 'claimed'").fetchall()]
-            ended_by = {tid: None if turned_away else _unreported_run(since) for tid, _, since in claims}
+            claims = [(row["id"], row["attempts"], float(row["claimed_at"] or 0),
+                       float(row["resumed_at"] or 0), int(row["resumes"] or 0)) for row in conn.execute(
+                "SELECT id, attempts, claimed_at, resumed_at, resumes FROM browser_tasks"
+                " WHERE status = 'claimed'").fetchall()]
+            ended_by = {tid: None if turned_away else _unreported_run(since)
+                        for tid, _, since, _, _ in claims}
             with hand.transaction(conn):
                 cutoff = hand.now() - STALE_CLAIM_SECONDS
-                for tid, attempts, since in claims:
-                    if turned_away:
+                for tid, attempts, since, resumed_at, resumes in claims:
+                    if turned_away and resumes < MAX_RESUMES:
                         # The run did report, however long it took: the claim
-                        # is resumed for the fix, not released as abandoned
-                        # on this pass. claimed_at stays at the original
-                        # claim, so the stale cutoff still bounds a claim
-                        # whose reports keep being turned away, and
-                        # _captured still keeps that run's pictures.
+                        # is resumed for the fix, not released as abandoned.
+                        # claimed_at stays at the original claim, so
+                        # _captured and _unreported_run still see the whole
+                        # claim; resumed_at gives the fixing run its own
+                        # stale window, so the next desk pass does not
+                        # release the claim it just resumed. MAX_RESUMES
+                        # bounds a claim whose reports keep being refused.
+                        conn.execute(
+                            "UPDATE browser_tasks SET resumed_at = ?, resumes = resumes + 1 WHERE id = ?",
+                            (hand.now(), tid),
+                        )
+                        continue
+                    if not turned_away and resumed_at >= cutoff:
+                        # Inside a resumed claim's own window: the fixing
+                        # run may still be working, however old claimed_at
+                        # is and whatever _unreported_run makes of the run
+                        # whose report was turned away.
                         continue
                     ended = ended_by[tid]
                     if ended is None and since >= cutoff:
@@ -477,7 +500,8 @@ def next_task(turned_away: bool = False) -> Json:
                             (hand.now(), why, json.dumps(shots), tid),
                         )
                     else:
-                        conn.execute("UPDATE browser_tasks SET status = 'pending', claimed_at = NULL, screenshots = ?"
+                        conn.execute("UPDATE browser_tasks SET status = 'pending', claimed_at = NULL,"
+                                     " resumed_at = NULL, resumes = 0, screenshots = ?"
                                      " WHERE id = ?", (json.dumps(shots), tid))
                 open_claim = conn.execute(
                     "SELECT * FROM browser_tasks WHERE status = 'claimed' ORDER BY id LIMIT 1"
@@ -500,12 +524,14 @@ def next_task(turned_away: bool = False) -> Json:
                 if codes is not None:
                     # A code is handed over once; the run that gets it resumes the task.
                     conn.execute(
-                        "UPDATE browser_tasks SET status = 'claimed', claimed_at = ?, code_from = NULL WHERE id = ?",
+                        "UPDATE browser_tasks SET status = 'claimed', claimed_at = ?, resumed_at = NULL,"
+                        " resumes = 0, code_from = NULL WHERE id = ?",
                         (hand.now(), row["id"]),
                     )
                 else:
                     conn.execute(
-                        "UPDATE browser_tasks SET status = 'claimed', claimed_at = ?, attempts = attempts + 1 WHERE id = ?",
+                        "UPDATE browser_tasks SET status = 'claimed', claimed_at = ?, resumed_at = NULL,"
+                        " resumes = 0, attempts = attempts + 1 WHERE id = ?",
                         (hand.now(), row["id"]),
                     )
                 task = _row(conn.execute("SELECT * FROM browser_tasks WHERE id = ?", (row["id"],)).fetchone())
@@ -664,7 +690,8 @@ def done(body: Any) -> Json:
         try:
             with hand.transaction(conn):
                 changed = conn.execute(
-                    "UPDATE browser_tasks SET status = 'pending', claimed_at = NULL, notes = ?, screenshots = ?,"
+                    "UPDATE browser_tasks SET status = 'pending', claimed_at = NULL, resumed_at = NULL, resumes = 0,"
+                    " notes = ?, screenshots = ?,"
                     " code_from = ?, code_asked_at = ?, code_waits = code_waits + 1 WHERE id = ? AND status = 'claimed'",
                     (notes, json.dumps(shots), code_from, hand.now(), task_id),
                 ).rowcount

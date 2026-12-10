@@ -178,17 +178,18 @@ class ClaimTest(Scratch):
         self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
         row = queue.listing()["tasks"][0]
         self.assertEqual((row["status"], row["attempts"]), ("claimed", 2))
-        # The claim keeps its original time: only this pass skips the
-        # stale release, so the cutoff still bounds the claim and
-        # _captured still keeps the turned-away run's pictures.
+        # The claim keeps its original time, so _captured still keeps the
+        # turned-away run's pictures; resumed_at is the fixing run's own
+        # window, starting on this pass.
         self.assertEqual(row["claimed_at"], T0)
+        self.assertEqual(row["resumed_at"], T0 + queue.STALE_CLAIM_SECONDS + 60)
 
     def test_a_claim_whose_reports_keep_being_turned_away_still_goes_stale(self):
-        # Skipping the release on the pass that turned the report away
-        # must not make the claim immortal: with claimed_at left at the
-        # original claim, the next pass that turns nothing away applies
-        # the stale cutoff from that claim, fails the second-attempt
-        # task, and the queue moves on to the waiting one.
+        # A resumed claim gets its own window: the next desk pass, finding
+        # no new report, must not release it just because claimed_at is
+        # past the cutoff. But resumes are capped, so a claim whose
+        # reports keep being turned away still fails in the end and the
+        # queue moves on to the waiting one.
         tid = self.add()["task_id"]
         waiting = self.add(goal="the next one")["task_id"]
         queue.next_task()
@@ -199,7 +200,12 @@ class ClaimTest(Scratch):
         os.environ["TEENY_NOW"] = str(T0 + queue.STALE_CLAIM_SECONDS + 60)
         offer = queue.next_task(turned_away=True)["task"]
         self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
+        os.environ["TEENY_NOW"] = str(T0 + queue.STALE_CLAIM_SECONDS + 15 * 60)
         offer = queue.next_task()["task"]
+        self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
+        for _ in range(queue.MAX_RESUMES):
+            os.environ["TEENY_NOW"] = str(float(os.environ["TEENY_NOW"]) + queue.STALE_CLAIM_SECONDS + 60)
+            offer = queue.next_task(turned_away=True)["task"]
         self.assertEqual(offer["task_id"], waiting)
         row = [t for t in queue.listing()["tasks"] if t["id"] == tid][0]
         self.assertEqual(row["status"], "failed")
