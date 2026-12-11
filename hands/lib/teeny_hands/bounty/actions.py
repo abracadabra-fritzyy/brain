@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import math
 import re
 import sqlite3
 from typing import Any, Mapping
@@ -48,20 +49,33 @@ def _db() -> sqlite3.Connection:
 
 
 def _ts(value: Any) -> float | None:
+    """A time from a body or an answer, or None when it is not one: NaN
+    slips past every comparison a deadline gate makes (and sqlite stores
+    it as NULL), and infinity or a number too big to read as a float is
+    no time either, for a deadline or an entry's created_at."""
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
+        try:
+            at = float(value)
+        except OverflowError:
+            return None
+        return at if math.isfinite(at) else None
     if not isinstance(value, str) or not value.strip():
         return None
     text = value.strip()
     if re.fullmatch(r"\d+(\.\d+)?", text):
-        return float(text)
+        at = float(text)
+        return at if math.isfinite(at) else None
     try:
         moment = _dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
         return None
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=_dt.timezone.utc)
-    return moment.timestamp()
+    try:
+        at = moment.timestamp()
+    except (OverflowError, OSError, ValueError):
+        return None
+    return at if math.isfinite(at) else None
 
 
 def _iso(at: float | None) -> str | None:

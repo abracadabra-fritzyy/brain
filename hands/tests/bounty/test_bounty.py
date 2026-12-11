@@ -124,9 +124,24 @@ class BountyTest(Scratch):
         refused("prize", prize_usdc="1e-999999999")
         refused("deadline", deadline=iso(T0 + 60))
         refused("deadline", deadline=iso(T0 + 90 * DAY))
+        # Not a time at all: NaN slips past both comparisons in the gate
+        # (and sqlite stores it as NULL), infinity and a number too big
+        # to read as a float are no deadline either.
+        refused("deadline", deadline=float("nan"))
+        refused("deadline", deadline=float("inf"))
+        refused("deadline", deadline=10 ** 400)
+        refused("deadline", deadline="9" * 400)
         refused("channels", channels=["telegram"])
         self.configure(WALLET_MAX_PER_TX_USD=None)
         refused("caps")
+
+    def test_an_entry_time_that_is_not_a_time_is_no_time(self):
+        # The same reader takes an entry's created_at from X/Moltbook:
+        # an unusable one is None (kept, marked late), never a crash
+        # that stops the collection.
+        for value in (float("nan"), float("inf"), 10 ** 400, "9" * 400):
+            self.assertIsNone(actions._ts(value), value)
+        self.assertEqual(actions._ts(DEADLINE), DEADLINE)
 
     def test_open_returns_the_tag(self):
         out = actions.open_bounty({"title": "t", "rules": "r", "prize_usdc": "25", "deadline": DEADLINE})
