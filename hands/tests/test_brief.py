@@ -23,8 +23,12 @@ import json, os, sys
 body = json.load(sys.stdin)
 with open(os.environ["FAKE_X_LOG"], "a") as log:
     log.write(json.dumps({"argv": sys.argv[1:], "body": body}) + "\\n")
-answer = json.loads(os.environ["FAKE_X_ANSWER"])
-print(json.dumps(answer))
+raw = os.environ.get("FAKE_X_RAW")
+if raw is not None:
+    print(raw)
+else:
+    answer = json.loads(os.environ["FAKE_X_ANSWER"])
+    print(json.dumps(answer))
 sys.exit(int(os.environ.get("FAKE_X_EXIT", "0")))
 """
 
@@ -131,6 +135,39 @@ class BriefTest(unittest.TestCase):
             with self.assertRaises(hand.HandError):
                 briefs.post({"id": brief_id, "text": "hello"})
             self.assertEqual(self.status(brief_id), "open")
+
+    def test_an_unrecordable_success_answer_leaves_the_brief_open_not_a_crash(self):
+        # A success whose id is a mapping, a bool, or a lone surrogate is no
+        # recordable post id: marking it would store a name no post has, or
+        # crash on the ledger binding after X took the post. An answer
+        # nested too deeply is the same clean error, not a traceback.
+        brief_id = briefs.add("post this properly")["brief"]["id"]
+        for answer in ({"id": {"post": "1900"}}, {"id": True}, {"id": "\ud800"}, {"id": "  "}):
+            self.x_answers(answer)
+            with self.assertRaises(hand.HandError):
+                briefs.post({"id": brief_id, "text": "hello"})
+            self.assertEqual(self.status(brief_id), "open")
+        with self.assertRaises(hand.Refused):
+            briefs.post({"id": brief_id, "text": "\ud800"})
+        os.environ["FAKE_X_RAW"] = '{"id": ' + "[" * 10000 + "]" * 10000 + "}"
+        try:
+            with self.assertRaises(hand.HandError):
+                briefs.post({"id": brief_id, "text": "hello"})
+        finally:
+            os.environ.pop("FAKE_X_RAW", None)
+        self.assertEqual(self.status(brief_id), "open")
+
+    def test_an_unrecordable_echo_still_marks_the_brief_posted_once(self):
+        # The id is real but the echoed text carries a lone surrogate (or is
+        # not text at all): the draft that was sent is what the ledger keeps,
+        # so the brief is marked posted instead of crashing and reposting.
+        brief_id = briefs.add("say hi")["brief"]["id"]
+        self.x_answers({"id": "1902", "text": "\ud800"})
+        out = briefs.post({"id": brief_id, "text": "hi holders"})
+        self.assertTrue(out["marked"])
+        self.assertEqual(self.status(brief_id), "posted")
+        row = hand.db().execute("SELECT post_id, post_text FROM briefs WHERE id = ?", (brief_id,)).fetchone()
+        self.assertEqual((row["post_id"], row["post_text"]), ("1902", "hi holders"))
 
     def test_a_cancelled_brief_is_never_offered(self):
         brief_id = briefs.add("never mind")["brief"]["id"]

@@ -202,6 +202,10 @@ def post(body: Any) -> Json:
         raise hand.Refused("that brief is not open")
     if not isinstance(text, str) or not text.strip():
         raise hand.Refused("post needs the text to post")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise hand.Refused("post needs text I can record") from None
     media_ids = body.get("media_ids") or []
     if not isinstance(media_ids, list) or not all(isinstance(m, str) and m for m in media_ids):
         raise hand.HandError('"media_ids" must be a list of media ids')
@@ -228,7 +232,7 @@ def post(body: Any) -> Json:
             )
             try:
                 result = json.loads(done.stdout.strip().splitlines()[-1]) if done.stdout.strip() else {}
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, RecursionError):
                 result = {"raw": done.stdout[-500:]}
             if not isinstance(result, dict):
                 result = {"raw": done.stdout[-500:]}
@@ -238,14 +242,37 @@ def post(body: Any) -> Json:
                 raise hand.HandError(f"hands/x post failed: {result.get('error') or done.stderr[-300:]}")
             if result.get("dry_run"):
                 return {"brief": brief_id, "x": result, "marked": False}
-            if not result.get("id"):
+            post_id = result.get("id")
+            if isinstance(post_id, int) and not isinstance(post_id, bool):
+                post_id = str(post_id)
+            if not isinstance(post_id, str) or not post_id.strip():
                 # hands/x answers a taken post with its id; a success with no
-                # id is no evidence X took it, so the brief stays open.
+                # id is no evidence X took it, so the brief stays open. An id
+                # of another shape (a mapping, a list, a bool) is no id
+                # either: str() of it would mark the brief posted under a
+                # name no post has.
                 raise hand.HandError("hands/x post answered without a post id, so the brief is left open")
+            try:
+                post_id.encode("utf-8")
+            except UnicodeEncodeError:
+                # A lone surrogate cannot go in the ledger: binding it would
+                # crash after X took the post, and the brief would stay open
+                # to be posted again. It is no recordable id.
+                raise hand.HandError("hands/x post answered without a post id, so the brief is left open") from None
+            posted_text = result.get("text")
+            if not isinstance(posted_text, str) or not posted_text:
+                posted_text = text
+            else:
+                try:
+                    posted_text.encode("utf-8")
+                except UnicodeEncodeError:
+                    # The echo cannot be recorded; the draft that was sent
+                    # can, and the brief is still marked posted once.
+                    posted_text = text
             with hand.transaction(conn):
                 conn.execute(
                     "UPDATE briefs SET status = 'posted', post_id = ?, post_text = ?, done_at = ? WHERE id = ?",
-                    (str(result.get("id") or ""), result.get("text") or text, hand.now(), brief_id),
+                    (post_id, posted_text, hand.now(), brief_id),
                 )
             return {"brief": brief_id, "x": result, "marked": True}
         finally:
