@@ -497,7 +497,7 @@ def next_task(turned_away: bool = False) -> Json:
                         # already ended without a report falls through and
                         # releases the claim now, not at the stale cutoff.
                         continue
-                    ended = (ended_since_resume[tid] if resumed_at >= cutoff
+                    ended = (ended_since_resume[tid] if resumed_at
                              else ended_by[tid])
                     if ended is None and since >= cutoff:
                         continue

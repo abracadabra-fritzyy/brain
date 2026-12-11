@@ -516,6 +516,52 @@ class UnreportedRunTest(Scratch):
         self.assertEqual(self.row(tid)["attempts"], 2)
         self.assertNotEqual(waiting, tid)
 
+    def test_an_expired_resume_does_not_cite_the_turned_away_run(self):
+        # The resumed window expires with no fixing run at all. The only
+        # ended run since the original claim is the one whose report was
+        # turned away -- it did report, so the failure note must be the
+        # abandonment one, not "ended without a report" citing that run.
+        tid = self.claimed()
+        waiting = self.add(goal="the next one")["task_id"]
+        conn = queue.db()
+        conn.execute("UPDATE browser_tasks SET attempts = 2 WHERE id = ?", (tid,))
+        conn.commit()
+        conn.close()
+        self.run_ended(T0 + 60, output="the refused run said this")
+        os.environ["TEENY_NOW"] = str(T0 + 15 * 60)
+        offer = queue.next_task(turned_away=True)["task"]
+        self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
+        os.environ["TEENY_NOW"] = str(T0 + 15 * 60 + queue.STALE_CLAIM_SECONDS + 60)
+        offer = queue.next_task()["task"]
+        self.assertEqual(offer["task_id"], waiting)
+        failed = self.row(tid)
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["notes"], "abandoned twice: the operator never reported back")
+        self.assertNotIn("the refused run said this", failed["notes"])
+
+    def test_an_expired_resume_still_cites_a_fixing_run_without_a_report(self):
+        # Same expiry, but the fixing run did start after the resume and
+        # ended without a report: that run, not the turned-away one, is
+        # the reason the task fails.
+        tid = self.claimed()
+        waiting = self.add(goal="the next one")["task_id"]
+        conn = queue.db()
+        conn.execute("UPDATE browser_tasks SET attempts = 2 WHERE id = ?", (tid,))
+        conn.commit()
+        conn.close()
+        self.run_ended(T0 + 60, output="the refused run said this")
+        os.environ["TEENY_NOW"] = str(T0 + 15 * 60)
+        queue.next_task(turned_away=True)
+        self.run_ended(T0 + 20 * 60, output="the fixing run said this")
+        os.environ["TEENY_NOW"] = str(T0 + 15 * 60 + queue.STALE_CLAIM_SECONDS + 60)
+        offer = queue.next_task()["task"]
+        self.assertEqual(offer["task_id"], waiting)
+        failed = self.row(tid)
+        self.assertEqual(failed["status"], "failed")
+        self.assertIn("ended without a report", failed["notes"])
+        self.assertIn("the fixing run said this", failed["notes"])
+        self.assertNotIn("the refused run said this", failed["notes"])
+
     def test_no_storage_leaves_the_claim_to_the_stale_cutoff(self):
         tid = self.claimed()
         self.db.close()
