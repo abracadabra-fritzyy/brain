@@ -132,7 +132,7 @@ class PromiseTest(Scratch):
 
     def test_a_promise_is_due_within_ninety_days(self):
         self.regulars()
-        for hours in (0, -1, 91 * 24, True):
+        for hours in (0, -1, 91 * 24, True, 10**400, -(10**400)):
             with self.assertRaises(hand.HandError):
                 records.promise({"surface": "x", "who": "ann", "what": "x", "due_in_hours": hours})
 

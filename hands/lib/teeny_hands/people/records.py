@@ -277,7 +277,12 @@ def promise(body: Any) -> Json:
         hours = body["due_in_hours"]
         if isinstance(hours, bool) or not isinstance(hours, (int, float)):
             raise hand.HandError("due_in_hours is a number")
-        due_at = now + float(hours) * 3600
+        try:
+            due_at = now + float(hours) * 3600
+        except OverflowError:
+            # A whole number of hours too large for a float is past the
+            # ninety days below, not a crash before that check can say so.
+            raise hand.HandError(f"a promise comes due within {MAX_PROMISE_DAYS} days") from None
     else:
         raise hand.HandError("a promise needs due_in_hours or due_at")
     if isinstance(due_at, bool) or not isinstance(due_at, (int, float)) or not now < due_at <= now + MAX_PROMISE_DAYS * 86400:
