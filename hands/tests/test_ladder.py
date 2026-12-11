@@ -82,6 +82,13 @@ class LadderTest(unittest.TestCase):
         self.assertTrue({"guard", "wallet-caps", "browser-deny", "ladder", "reviewer"} <= ids)
         self.assertIn("ladder:merge", out["capabilities"])
 
+    def test_an_undecodable_charter_names_no_fences_instead_of_crashing(self):
+        (self.root / "docs" / "governance.md").write_bytes(b"\xff\xfe not utf-8")
+        self.assertEqual(cli.fence_table(), {})
+        self.assertEqual(cli.fences()["fences"], [])
+        with self.assertRaises(hand.Refused):
+            cli.propose(None, dict(PROPOSAL))
+
     def test_a_dry_run_names_the_fence_the_evidence_and_the_risk(self):
         out = cli.propose(None, dict(PROPOSAL))
         self.assertTrue(out["dry_run"])

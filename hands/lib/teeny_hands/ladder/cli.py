@@ -71,7 +71,7 @@ def fence_table() -> dict[str, str]:
     """docs/governance.md's fences: id -> the fence, in its words."""
     try:
         text = (hand.root() / "docs" / "governance.md").read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return {}
     section = text.split("\n## The fences\n", 1)[-1].split("\n## ", 1)[0]
     out: dict[str, str] = {}
