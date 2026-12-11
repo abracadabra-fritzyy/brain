@@ -58,6 +58,19 @@ CREATE INDEX IF NOT EXISTS briefs_status ON briefs (status, created_at);
 
 MAX_TEXT = 2000
 SURFACES = ("x", "moltbook", "reddit")
+
+
+def _encodable(value: Any) -> Any:
+    """The hands/x answer with every string safe to emit: a lone surrogate
+    anywhere in it would crash hand.emit (ensure_ascii=False) after the
+    post is recorded, so unencodable characters are replaced."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "replace").decode("utf-8")
+    if isinstance(value, dict):
+        return {_encodable(k): _encodable(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_encodable(v) for v in value]
+    return value
 #: The surfaces a lead may be for.
 LEAD_SURFACES = ("moltbook", "reddit")
 #: How long a Moltbook lead is offered: a thread two days old has moved on.
@@ -237,14 +250,16 @@ def post(body: Any) -> Json:
             if not isinstance(result, dict):
                 result = {"raw": done.stdout[-500:]}
             if done.returncode == 2:
-                raise hand.Refused(result.get("refused") or "hands/x refused the post", brief=brief_id, x=result)
+                raise hand.Refused(_encodable(result.get("refused")) or "hands/x refused the post", brief=brief_id, x=_encodable(result))
             if done.returncode != 0:
                 raise hand.HandError(f"hands/x post failed: {result.get('error') or done.stderr[-300:]}")
             if result.get("dry_run"):
-                return {"brief": brief_id, "x": result, "marked": False}
+                return {"brief": brief_id, "x": _encodable(result), "marked": False}
             post_id = result.get("id")
             if isinstance(post_id, int) and not isinstance(post_id, bool):
-                post_id = str(post_id)
+                # 0 and negative ints name no X post; str() of them would
+                # pass the emptiness check below as "0" / "-1".
+                post_id = str(post_id) if post_id > 0 else None
             if not isinstance(post_id, str) or not post_id.strip():
                 # hands/x answers a taken post with its id; a success with no
                 # id is no evidence X took it, so the brief stays open. An id
@@ -269,12 +284,13 @@ def post(body: Any) -> Json:
                     # The echo cannot be recorded; the draft that was sent
                     # can, and the brief is still marked posted once.
                     posted_text = text
+            result["text"] = posted_text
             with hand.transaction(conn):
                 conn.execute(
                     "UPDATE briefs SET status = 'posted', post_id = ?, post_text = ?, done_at = ? WHERE id = ?",
                     (post_id, posted_text, hand.now(), brief_id),
                 )
-            return {"brief": brief_id, "x": result, "marked": True}
+            return {"brief": brief_id, "x": _encodable(result), "marked": True}
         finally:
             conn.close()
 
