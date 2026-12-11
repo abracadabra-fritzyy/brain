@@ -207,8 +207,8 @@ def _read_yaml(text):
         if body.startswith("- "):
             if current is None:
                 raise ConfigError([f"line {lineno}: list item before any key"])
-            if indent == 0:
-                raise ConfigError([f"line {lineno}: list item at top level"])
+            # A block sequence may sit at its key's own indent (the
+            # indentless shape PyYAML writes), not only indented under it.
             current.append(_value(body[2:]))
             continue
         if ":" not in body:

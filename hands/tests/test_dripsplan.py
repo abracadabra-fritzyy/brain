@@ -64,6 +64,25 @@ class DripsplanTest(unittest.TestCase):
         self.assertEqual(got["recipient"], "teeny")
         self.assertEqual(got["note"], "funding my own repos")
 
+    def test_a_yaml_indentless_sequence_reads(self):
+        # YAML allows a block sequence at its key's own indent -- the
+        # shape PyYAML writes by default -- so a config dumped by a
+        # YAML tool reads the same as the indented spelling. A list
+        # item with no key before it is still refused.
+        got = config.validate(config.read_text(
+            "entries:\n"
+            "- tiny-terminal/refusal-ledger\n"
+            "- tiny-terminal/csvstat\n"
+            "weights:\n"
+            "- 70\n"
+            "- 30\n"))
+        self.assertEqual(got["entries"],
+                         ["tiny-terminal/refusal-ledger",
+                          "tiny-terminal/csvstat"])
+        self.assertEqual(got["weights"], [70, 30])
+        with self.assertRaises(config.ConfigError):
+            config.read_text("- a/b\nweights: [100]\n")
+
     def test_a_yaml_comment_needs_whitespace_and_an_apostrophe_is_text(self):
         # "issue#1" is text, not a comment; the apostrophe in "don't" does
         # not open a quote and swallow the comment after it; a quoted '#'
