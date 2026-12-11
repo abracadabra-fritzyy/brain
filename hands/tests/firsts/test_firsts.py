@@ -177,9 +177,15 @@ class CalendarTest(Scratch):
 
     def test_a_negative_number_is_not_the_positive_one_the_ledger_holds(self):
         self.replies(50)
-        for text in ("-50 replies already", "down \u221250 replies"):
+        for text in ("-50 replies already", "down \u221250 replies", "...-50 replies already"):
             refused = self.refused({"text": text, "first": "fifty-replies"})
             self.assertEqual(refused.detail["rule"], "number")
+        self.assertEqual(self.x_calls(), [])
+
+    def test_an_unsigned_number_after_a_word_character_is_still_quoted(self):
+        self.replies(50)
+        refused = self.refused({"text": "\u5df2\u56de\u590d500\u6b21", "first": "fifty-replies"})
+        self.assertEqual(refused.detail["rule"], "number")
         self.assertEqual(self.x_calls(), [])
 
     def test_a_hyphen_after_a_word_is_not_a_sign(self):

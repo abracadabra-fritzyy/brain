@@ -46,8 +46,10 @@ ROUND_WINDOW_DAYS = 7
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 # A sign is part of the number it stands before ("-50" is not the ledger's
 # 50) only after a non-word character or at the start: "50-100" quotes both
-# ends and "top-50" still quotes the 50 the ledger holds.
-_NUMBER = re.compile(r"(?<![\w.])[-\u2212]?\d[\d,]*(?:\.\d+)?")
+# ends and "top-50" still quotes the 50 the ledger holds. An unsigned
+# number is quoted wherever it stands, so the lookbehind constrains only
+# the sign, never the digits.
+_NUMBER = re.compile(r"(?:(?<!\w)[-\u2212])?\d[\d,]*(?:\.\d+)?")
 TEXT_MAX = 1000
 
 
