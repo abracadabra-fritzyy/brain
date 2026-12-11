@@ -192,7 +192,9 @@ def _ask(provider: str, url: str, payload: Mapping[str, Any], max_micro: int, co
     text = answer.get("body")
     try:
         parsed = json.loads(text) if isinstance(text, str) and not answer.get("truncated") else None
-    except ValueError:
+    except (ValueError, RecursionError):
+        # A body nested too deeply is unreadable like any other non-JSON
+        # body, and the error still names what was paid for it.
         parsed = None
     if not isinstance(parsed, dict):
         raise hand.HandError(f"{provider} answered with something unreadable{spent}")

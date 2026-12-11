@@ -243,3 +243,13 @@ class SearchTest(Scratch):
             search.search("q")
         self.assertIn("$0.007", str(caught.exception))
         self.assertIn("unreadable", str(caught.exception))
+
+    def test_a_body_nested_too_deeply_is_unreadable_not_a_crash(self):
+        # I paid for this answer: a body nested past what json can walk is
+        # the same unreadable error naming the price, not a RecursionError
+        # that loses what it cost.
+        self.core.answers[FETCH] = answer("[" * 10000 + "]" * 10000)
+        with self.assertRaises(hand.HandError) as caught:
+            search.search("q")
+        self.assertIn("$0.007", str(caught.exception))
+        self.assertIn("unreadable", str(caught.exception))
