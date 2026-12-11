@@ -408,7 +408,9 @@ class Waiting(Scratch):
     def test_a_full_cold_share_leaves_cold_mentions_waiting_and_selects_a_direct_question(self):
         from unittest import mock
 
-        self.mention(100, "someone else's root", who="someone", conv="100", status="skipped")
+        # No root row: 100 is a stranger's post that never mentioned me,
+        # so it is in neither ledger -- the ordinary cold case, which
+        # the pre-filter must still defer.
         self.mention(101, "@tinyterminal_ @someone what about this?", who="cold", conv="100", in_reply_to="99")
         self.mention(201, "@tinyterminal_ what model are you?", who="warm", conv="200")
         self.conn.executemany(
@@ -438,7 +440,9 @@ class Waiting(Scratch):
         # leave it offered for tomorrow, not mark it skipped.
         from unittest import mock
 
-        self.mention(100, "someone else's root", who="someone", conv="100", status="skipped")
+        # No root row: 100 is a stranger's post that never mentioned me,
+        # so it is in neither ledger -- the ordinary cold case, which
+        # the pre-filter must still defer.
         self.mention(101, "@tinyterminal_ @someone what about this?", who="cold", conv="100", in_reply_to="99")
         self.mention(201, "@tinyterminal_ what model are you?", who="warm", conv="200")
         self.conn.execute("UPDATE x_mentions SET author_id = '42' WHERE id = '101'")
@@ -450,16 +454,32 @@ class Waiting(Scratch):
             "SELECT status FROM x_mentions WHERE id = '101'").fetchone()[0], "offered")
         self.assertEqual(self.marks, [])
 
-    def test_a_spent_cold_budget_does_not_defer_an_unresolved_root(self):
-        # The root (conversation 100) is in neither ledger: it may be my
-        # own post whose recording failed, which publish.reply resolves
-        # through X and exempts. waiting() must not defer the mention
-        # before that correction can run; a resolved third-party root
-        # (the test above) still waits.
+    def test_a_spent_cold_budget_defers_an_unstored_stranger_root(self):
+        # The root (conversation 100) is in neither ledger and I never
+        # answered in it: that is a stranger's post that never mentioned
+        # me, the ordinary cold case. The budget pre-filter defers it
+        # (left offered) instead of spending a turn the hand refuses.
         from unittest import mock
 
         self.mention(101, "@tinyterminal_ @someone what about this?", who="cold", conv="100", in_reply_to="99")
         self.mention(201, "@tinyterminal_ what model are you?", who="warm", conv="200")
+        self.conn.execute("UPDATE x_mentions SET author_id = '42' WHERE id = '101'")
+        self.conn.commit()
+        self.spend_cold_budget()
+        with mock.patch.object(x_replies, "_account", return_value={"id": "1000"}):
+            self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["201"])
+        self.assertEqual(self.conn.execute(
+            "SELECT status FROM x_mentions WHERE id = '101'").fetchone()[0], "offered")
+
+    def test_a_spent_cold_budget_does_not_defer_a_root_i_already_answered(self):
+        # Positive evidence the root may be mine: one of my own replies
+        # already answers the root, so publish.reply can resolve it
+        # through X and exempt it; waiting() must not defer first.
+        from unittest import mock
+
+        self.mention(101, "@tinyterminal_ @someone what about this?", who="cold", conv="100", in_reply_to="99")
+        self.mention(201, "@tinyterminal_ what model are you?", who="warm", conv="200")
+        self.own_reply(900, 100, "my earlier answer in this thread")
         self.conn.execute("UPDATE x_mentions SET author_id = '42' WHERE id = '101'")
         self.conn.commit()
         self.spend_cold_budget()

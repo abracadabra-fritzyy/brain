@@ -390,15 +390,18 @@ def skip_reason(conn: Any, mention: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _root_unresolved(conn: Any, mention_id: str, row: Any, post: Any) -> bool:
-    """Whether the mention's thread root is in neither ledger.
+def _root_may_be_mine(conn: Any, mention_id: str, row: Any, post: Any) -> bool:
+    """Whether there is positive evidence the thread root may be mine.
 
-    Such a root may be my own post whose recording failed after it
-    went out: publish.reply resolves it through X and exempts the
-    reply, so waiting() must not defer the mention as cold/budgeted
-    before that correction can run. A root the mentions ledger knows
-    (with its author) is somebody else's and still defers; a root in
-    x_posts is mine and budgeted_reply already exempts it.
+    A root in neither ledger is usually a stranger's: x_mentions only
+    stores posts that mention me, so an unstored root is the ordinary
+    cold case and must stay deferred by the cold-share/budget
+    pre-filters. The exemption is only for a root I have already
+    joined -- one of my own posts answering the root or a mention in
+    its conversation -- which publish.reply can still resolve through
+    X and exempt. A root in x_posts is mine and budgeted_reply already
+    exempts it; a root the mentions ledger knows (with its author) is
+    somebody else's and still defers.
     """
     root = str((row["conversation_id"] if row else None)
                or (post.get("conversationId") if isinstance(post, dict) else None) or "")
@@ -409,10 +412,15 @@ def _root_unresolved(conn: Any, mention_id: str, row: Any, post: Any) -> bool:
             return False
         known = conn.execute(
             "SELECT author_id FROM x_mentions WHERE id = ?", (root,)).fetchone()
-    except Exception:  # noqa: BLE001 - unreadable: let the hand decide
-        return True
-    return not (known and known[0])
-
+        if known and known[0]:
+            return False
+        return bool(conn.execute(
+            "SELECT 1 FROM x_posts WHERE in_reply_to = ?"
+            " OR in_reply_to IN (SELECT id FROM x_mentions"
+            "                     WHERE conversation_id = ?)",
+            (root, root)).fetchone())
+    except Exception:  # noqa: BLE001 - unreadable: keep the pre-filters
+        return False
 
 def waiting(limit: int = PER_RUN, skipped: list[Json] | None = None) -> list[Json]:
     """The mentions to answer this run: offered, unanswered, replyable, under
@@ -477,12 +485,12 @@ def waiting(limit: int = PER_RUN, skipped: list[Json] | None = None) -> list[Jso
         if conv in seen or (who and by_author.get(who, 0) + taken.get(who, 0) >= PER_AUTHOR_PER_DAY):
             continue
         if cold_share_full and account.get("id") and row is not None and posting_rules.cold_reply(
-                conn, _post(row["post"]), account) and not _root_unresolved(
+                conn, _post(row["post"]), account) and not _root_may_be_mine(
                 conn, str(m["id"]), row, _post(row["post"])):
             continue  # left offered for tomorrow; do not spend a turn on a refusal
         if cold_budget_spent and account.get("id") and row is not None and isinstance(
                 _post(row["post"]), dict) and posting_rules.budgeted_reply(
-                conn, _post(row["post"]), account) and not _root_unresolved(
+                conn, _post(row["post"]), account) and not _root_may_be_mine(
                 conn, str(m["id"]), row, _post(row["post"])) and reply_target.is_warm(
                 conn, str(row["author_id"] or "")) is False:
             # The gate would refuse this as a spent cap (a warm author,
