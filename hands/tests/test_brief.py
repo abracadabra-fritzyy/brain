@@ -173,6 +173,17 @@ class BriefTest(unittest.TestCase):
         # would crash the reply instead of returning one JSON line.
         self.assertEqual(out["x"]["text"], "hi holders")
         json.dumps(out, ensure_ascii=False).encode("utf-8")
+        # An echo nested hundreds of levels deep parses fine; sanitizing it
+        # must not add a recursion limit of its own after the commit.
+        deep_id = briefs.add("say hi again")["brief"]["id"]
+        os.environ["FAKE_X_RAW"] = '{"id": "1903", "note": ' + "[" * 600 + "0" + "]" * 600 + "}"
+        try:
+            deep_out = briefs.post({"id": deep_id, "text": "hi again"})
+        finally:
+            os.environ.pop("FAKE_X_RAW", None)
+        self.assertTrue(deep_out["marked"])
+        self.assertEqual(self.status(deep_id), "posted")
+        json.dumps(deep_out, ensure_ascii=False).encode("utf-8")
 
     def test_a_cancelled_brief_is_never_offered(self):
         brief_id = briefs.add("never mind")["brief"]["id"]

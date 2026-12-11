@@ -64,13 +64,39 @@ def _encodable(value: Any) -> Any:
     """The hands/x answer with every string safe to emit: a lone surrogate
     anywhere in it would crash hand.emit (ensure_ascii=False) after the
     post is recorded, so unencodable characters are replaced."""
+    # Iterative, not recursive: an answer nested hundreds of levels deep
+    # parses fine, and a recursive walk would raise RecursionError here --
+    # after the ledger commits -- for a post that was in fact recorded.
+    def clean(text: str) -> str:
+        return text.encode("utf-8", "replace").decode("utf-8")
+
     if isinstance(value, str):
-        return value.encode("utf-8", "replace").decode("utf-8")
-    if isinstance(value, dict):
-        return {_encodable(k): _encodable(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_encodable(v) for v in value]
-    return value
+        return clean(value)
+    if not isinstance(value, (dict, list)):
+        return value
+    root: Any = {} if isinstance(value, dict) else []
+    stack = [(value, root)]
+    while stack:
+        source, target = stack.pop()
+        if isinstance(source, dict):
+            for key, item in source.items():
+                key = clean(key) if isinstance(key, str) else key
+                if isinstance(item, (dict, list)):
+                    child: Any = {} if isinstance(item, dict) else []
+                    target[key] = child
+                    stack.append((item, child))
+                else:
+                    target[key] = clean(item) if isinstance(item, str) else item
+        else:
+            target.extend([None] * len(source))
+            for index, item in enumerate(source):
+                if isinstance(item, (dict, list)):
+                    child = {} if isinstance(item, dict) else []
+                    target[index] = child
+                    stack.append((item, child))
+                else:
+                    target[index] = clean(item) if isinstance(item, str) else item
+    return root
 #: The surfaces a lead may be for.
 LEAD_SURFACES = ("moltbook", "reddit")
 #: How long a Moltbook lead is offered: a thread two days old has moved on.
