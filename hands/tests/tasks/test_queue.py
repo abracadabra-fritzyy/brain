@@ -492,6 +492,30 @@ class UnreportedRunTest(Scratch):
             self.assertEqual(offer["last_report_rejected"], "unknown task")
             self.assertEqual((self.row(tid)["status"], self.row(tid)["attempts"]), ("claimed", 1))
 
+    def test_a_fixing_run_that_ends_without_a_report_releases_a_resumed_claim(self):
+        # Inside the resumed window the turned-away run (started before
+        # the resume) must not count as unreported, but the fixing run
+        # (started after it) ending without a report releases the claim
+        # on the next desk pass instead of holding it to the stale cutoff.
+        tid = self.claimed()
+        waiting = self.add(goal="the next one")["task_id"]
+        self.run_ended(T0 + 60)  # the run whose report is turned away
+        os.environ["TEENY_NOW"] = str(T0 + 15 * 60)
+        offer = queue.next_task(turned_away=True)["task"]
+        self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
+        os.environ["TEENY_NOW"] = str(T0 + 16 * 60)
+        offer = queue.next_task()["task"]  # no fixing run yet: still held
+        self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
+        self.assertEqual(self.row(tid)["attempts"], 1)
+        self.run_ended(T0 + 20 * 60)  # the fixing run ends, no report
+        os.environ["TEENY_NOW"] = str(T0 + 30 * 60)
+        offer = queue.next_task()["task"]
+        # Released and claimed again (oldest first), attempts bumped; the
+        # waiting task is not starved behind a held claim.
+        self.assertEqual(offer["task_id"], tid)
+        self.assertEqual(self.row(tid)["attempts"], 2)
+        self.assertNotEqual(waiting, tid)
+
     def test_no_storage_leaves_the_claim_to_the_stale_cutoff(self):
         tid = self.claimed()
         self.db.close()

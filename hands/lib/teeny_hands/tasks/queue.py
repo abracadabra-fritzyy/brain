@@ -464,6 +464,13 @@ def next_task(turned_away: bool = False) -> Json:
                 " WHERE status = 'claimed'").fetchall()]
             ended_by = {tid: None if turned_away else _unreported_run(since)
                         for tid, _, since, _, _ in claims}
+            # Inside a resumed window only a run that started after the
+            # resume counts: the turned-away run itself started before it
+            # and did report, but a fixing run that ends without a report
+            # must still be noticed on the next desk pass.
+            ended_since_resume = {tid: None if turned_away or not resumed_at
+                                  else _unreported_run(resumed_at)
+                                  for tid, _, _, resumed_at, _ in claims}
             with hand.transaction(conn):
                 cutoff = hand.now() - STALE_CLAIM_SECONDS
                 for tid, attempts, since, resumed_at, resumes in claims:
@@ -481,13 +488,17 @@ def next_task(turned_away: bool = False) -> Json:
                             (hand.now(), tid),
                         )
                         continue
-                    if not turned_away and resumed_at >= cutoff:
+                    if not turned_away and resumed_at >= cutoff \
+                            and ended_since_resume[tid] is None:
                         # Inside a resumed claim's own window: the fixing
                         # run may still be working, however old claimed_at
                         # is and whatever _unreported_run makes of the run
-                        # whose report was turned away.
+                        # whose report was turned away. A fixing run that
+                        # already ended without a report falls through and
+                        # releases the claim now, not at the stale cutoff.
                         continue
-                    ended = ended_by[tid]
+                    ended = (ended_since_resume[tid] if resumed_at >= cutoff
+                             else ended_by[tid])
                     if ended is None and since >= cutoff:
                         continue
                     shots = _captured(tid, since, BROWSE_MAX_SCREENSHOTS)
