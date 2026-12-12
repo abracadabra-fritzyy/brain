@@ -76,6 +76,11 @@ class BabysitterAuditComment(unittest.TestCase):
         for context, text in ((None, None), ("not json", "not json"), ("[1, 2]", "[1, 2]"), ("{}", "")):
             self.assertIsNone(authorship.code_wrote(context, text))
 
+    def test_a_column_nested_too_deeply_is_unreadable_not_a_crash(self):
+        deep = "[" * 10000 + "]" * 10000
+        self.assertIsNone(authorship.code_wrote(deep, deep))
+        self.assertTrue(authorship.teenys_own("outbound", deep, deep))
+
 
 if __name__ == "__main__":
     unittest.main()

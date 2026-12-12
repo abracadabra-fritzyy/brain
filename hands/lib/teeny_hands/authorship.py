@@ -85,7 +85,10 @@ def _object(raw: Any) -> Any:
     if isinstance(raw, (str, bytes)):
         try:
             return json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
+            # A column nested too deeply to parse is unreadable, like one
+            # that is not JSON at all: it reads as Teeny's own words, and
+            # the counters that ask must not crash on it.
             return raw
     return raw
 
