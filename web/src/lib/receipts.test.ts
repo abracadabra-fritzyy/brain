@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest"
-import { assemble, parseReceipts, receiptFiles, receiptUrl } from "./receipts"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { assemble, loadReceipts, parseReceipts, receiptCount, receiptFiles, receiptLabel, receiptUrl } from "./receipts"
+
+afterEach(() => vi.unstubAllGlobals())
 
 // Three lines exactly as bin/lib/receipts.py writes them (canonical JSON,
 // sorted keys), taken from teenydroid/diary receipts/2026/11/2026-11-11.jsonl.
@@ -33,6 +35,25 @@ describe("receiptFiles", () => {
       "receipts/2026/11/2026-11-11.jsonl",
       "receipts/2026/10/2026-10-31.jsonl",
     ])
+  })
+
+  it("leaves out a day file dated after today, which cannot have been published yet", () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-11-12T12:00:00Z"))
+    try {
+      const tree = [
+        "2027/01/2027-01-01.jsonl",
+        "2026/11/2026-11-13.jsonl",
+        "2026/11/2026-11-12.jsonl",
+        "2026/11/2026-11-11.jsonl",
+      ]
+      expect(receiptFiles(tree)).toEqual([
+        "receipts/2026/11/2026-11-12.jsonl",
+        "receipts/2026/11/2026-11-11.jsonl",
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -78,6 +99,73 @@ describe("receiptUrl", () => {
 
   it("links a comment upvote nowhere, since its post is not in the receipt", () => {
     expect(receiptUrl("moltbook.upvote", { comment: "4cee8487-7368-4d0c-951e-cb583a10c2f9" })).toBeUndefined()
+  })
+
+  it("refuses dot-segment, trailing-hyphen or double-hyphen GitHub repos and non-string wallet clusters", () => {
+    for (const repo of ["owner/.", "owner/..", "owner/repo.git", "owner-/repo", "own--er/repo"]) {
+      expect(receiptUrl("github.open-pr", { repo, number: 1 })).toBeUndefined()
+    }
+    expect(receiptUrl("github.open-pr", { repo: "tiny-terminal/brain", number: 1 })).toBe(
+      "https://github.com/tiny-terminal/brain/pull/1",
+    )
+    expect(receiptUrl("github.open-pr", { repo: "owner-name/repo", number: 1 })).toBe(
+      "https://github.com/owner-name/repo/pull/1",
+      )
+    const signature = "5".repeat(40) + "abcdefghijkmnopqrstuvwxyzABCDEFGH"
+    expect(receiptUrl("wallet.paid", { signature, cluster: ["mainnet"] })).toBeUndefined()
+    expect(receiptUrl("wallet.paid", { signature, cluster: { toString: () => "mainnet" } })).toBeUndefined()
+  })
+})
+
+describe("receiptLabel and receiptCount", () => {
+  it("ignores inherited Object.prototype properties such as constructor", () => {
+    expect(receiptLabel("constructor")).toBe("constructor")
+    expect(receiptCount("constructor", 2)).toBe("2 × constructor")
+    expect(receiptCount("toString", 1)).toBe("1 × toString")
+    expect(receiptCount("x.post", 1)).toBe("1 post on x")
+    expect(receiptCount("x.post", 2)).toBe("2 posts on x")
+  })
+})
+
+describe("loadReceipts", () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("does not truncate older day files when an intermediate day file is present but empty", async () => {
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input)
+      if (url.endsWith("/head.json")) {
+        return new Response(JSON.stringify({ seq: 3 }), { status: 200 })
+      }
+      if (url.includes("/git/trees/")) {
+        return new Response(
+          JSON.stringify({
+            tree: [
+              { path: "2026/11/2026-11-12.jsonl", type: "blob", mode: "100644" },
+              { path: "2026/11/2026-11-11.jsonl", type: "blob", mode: "100644" },
+            ],
+            truncated: false,
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith("/receipts/2026/11/2026-11-12.jsonl")) {
+        return new Response("", { status: 200 })
+      }
+      if (url.endsWith("/receipts/2026/11/2026-11-11.jsonl")) {
+        return new Response(DAY_ONE, { status: 200 })
+      }
+      return new Response("not found", { status: 404 })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const loaded = await loadReceipts({ latest: 5, days: 14 })
+    expect(loaded.source).toBe("live")
+    if (loaded.source === "live") {
+      expect(loaded.latest.map((r) => r.seq)).toEqual([3, 2, 1])
+      expect(loaded.window?.complete).toBe(true)
+    }
   })
 })
 
@@ -126,5 +214,35 @@ describe("assemble", () => {
     expect(result.latest).toEqual([])
     expect(result.tally).toEqual([])
     expect(result.window).toBeUndefined()
+  })
+})
+
+describe("loadReceipts", () => {
+  it("says unavailable when the receipts listing cannot be read, instead of a live chain with no receipts", async () => {
+    vi.stubGlobal(
+      "fetch",
+      async (url: string) => {
+        if (url.includes("head.json")) return Response.json({ seq: 5 })
+        return Response.json({ tree: [{ path: "2026/11/2026-11-11.jsonl", type: "blob", mode: "100644" }], truncated: true })
+      },
+    )
+    const result = await loadReceipts()
+    expect(result.source).toBe("unavailable")
+    expect(result.latest).toEqual([])
+    expect(result.tally).toEqual([])
+  })
+
+  it("says unavailable when the receipts directory is missing but the head says receipts exist", async () => {
+    vi.stubGlobal(
+      "fetch",
+      async (url: string) => {
+        if (url.includes("head.json")) return Response.json({ seq: 5 })
+        return new Response(null, { status: 404 })
+      },
+    )
+    const result = await loadReceipts()
+    expect(result.source).toBe("unavailable")
+    expect(result.latest).toEqual([])
+    expect(result.tally).toEqual([])
   })
 })
