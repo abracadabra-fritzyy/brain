@@ -600,6 +600,25 @@ class AuditTest(StoryScratch):
         self.assertEqual([u["ref"] for u in got["unchecked"]], ["gh:some-one/tool#4"])
         self.assertFalse(got["clean"])
 
+    def test_a_gh_ref_number_too_large_for_github_is_flagged_not_unchecked(self):
+        # The owner and repo shapes were judged, but the number was not:
+        # a ref naming an issue number past any GitHub can carry
+        # was listed as unchecked, so the audit called the beat clean
+        # on a source that cannot exist. The bound itself, and
+        # a plain number written with leading zeros, stay unchecked.
+        too_large = f"gh:someone/tool#{2**63}"
+        over_long = "gh:someone/tool#" + "9" * 100
+        largest = f"gh:someone/tool#{2**63 - 1}"
+        store.beat({**BEAT, "refs": [too_large, over_long, largest, "gh:someone/tool#0004"]})
+        got = audit.audit("rent")
+        rent = next(s for s in got["storylines"] if s["key"] == "rent")
+        flagged = {u["ref"]: u["why"] for u in rent["unsourced"]}
+        self.assertEqual(flagged, {too_large: "a gh ref is gh:<owner/repo>#<n>",
+                                   over_long: "a gh ref is gh:<owner/repo>#<n>"})
+        self.assertEqual([u["ref"] for u in got["unchecked"]],
+                         [largest, "gh:someone/tool#0004"])
+        self.assertFalse(got["clean"])
+
     def test_unusable_file_ref_is_flagged_instead_of_crashing(self):
         bad_ref = "file:foo\x00bar"
         store.beat({**BEAT, "refs": [bad_ref]})

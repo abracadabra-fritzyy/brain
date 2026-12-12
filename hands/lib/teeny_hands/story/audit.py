@@ -37,8 +37,11 @@ Json = dict[str, Any]
 #: (never a leading, trailing or doubled one) and the repo is never "."
 #: or ".." and never ends in ".git" -- the same shapes the dripsplan
 #: slug check refuses. A ref GitHub cannot have is unsourced, not
-#: merely unchecked.
+#: merely unchecked: that includes a number past 2**63 - 1, beyond any
+#: issue or pull request number GitHub can carry, however many digits
+#: it is written with.
 GH_REF = re.compile(r"(?=[A-Za-z0-9-]{1,39}/)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/(?!\.{1,2}#)(?![^#]*\.git#)[A-Za-z0-9._-]{1,100}#[0-9]*[1-9][0-9]*")
+_MAX_GH_NUMBER = 2**63 - 1
 
 #: The ledger tables a ref may name, each with the column its key is.
 TABLES = {
@@ -93,7 +96,15 @@ class Resolver:
         if not sep or not key:
             return "not a source ref"
         if kind == "gh":
-            return "unchecked" if GH_REF.fullmatch(key) else "a gh ref is gh:<owner/repo>#<n>"
+            if not GH_REF.fullmatch(key):
+                return "a gh ref is gh:<owner/repo>#<n>"
+            # The digit count is judged before int(): a number written
+            # with thousands of digits is refused here, not by Python's
+            # int conversion limit.
+            number = key.rsplit("#", 1)[1].lstrip("0")
+            if len(number) > len(str(_MAX_GH_NUMBER)) or int(number) > _MAX_GH_NUMBER:
+                return "a gh ref is gh:<owner/repo>#<n>"
+            return "unchecked"
         if kind == "evolve":
             if self._archive is None:
                 self._archive = lore.archive()
