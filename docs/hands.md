@@ -4231,8 +4231,9 @@ Teeny's; how one is built and capped is the operator's.
 
 If `docs/governance.md` cannot be read or is not valid UTF-8, the charter names no fences: `fences`
 answers an empty fence list (the capabilities still list), and a proposal naming an ordinary fence is
-refused (`rule: fence`) instead of crashing. A `ladder:<capability>` proposal does not read the charter,
-so it is unaffected.
+refused (`rule: fence`) instead of crashing. A `ladder:<capability>` proposal still reads the charter
+first (`build()` calls `fence_table()` before checking the fence), but it does not use the resulting
+fence table, so an unreadable charter does not refuse it.
 
 | Verb | | Does |
 |---|---|---|
