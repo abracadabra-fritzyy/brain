@@ -122,6 +122,16 @@ class BriefTest(unittest.TestCase):
             briefs.post({"id": brief_id, "text": "hello"})
         self.assertEqual(self.status(brief_id), "open")
 
+    def test_a_success_without_a_post_id_leaves_the_brief_open(self):
+        # hands/x answers a taken post with its id: exit 0 with no id (or a
+        # non-object answer) is no evidence X took it, so nothing is marked.
+        brief_id = briefs.add("post this properly")["brief"]["id"]
+        for answer in ({}, {"ok": True}, []):
+            self.x_answers(answer)
+            with self.assertRaises(hand.HandError):
+                briefs.post({"id": brief_id, "text": "hello"})
+            self.assertEqual(self.status(brief_id), "open")
+
     def test_a_cancelled_brief_is_never_offered(self):
         brief_id = briefs.add("never mind")["brief"]["id"]
         briefs.cancel(brief_id)
@@ -134,6 +144,15 @@ class BriefTest(unittest.TestCase):
             briefs.post({"text": "no id"})
         with self.assertRaises(hand.Refused):
             briefs.post({"id": 1, "text": " "})
+
+    def test_an_id_too_big_for_the_ledger_is_refused_not_a_crash(self):
+        # SQLite INTEGER is signed 64-bit; an id past it names no brief, so
+        # post refuses it instead of dying on the binding.
+        for bad in (2**63, 10**30, 10**4300, -(2**63) - 1):
+            with self.assertRaises(hand.Refused):
+                briefs.post({"id": bad, "text": "hello"})
+            with self.assertRaises(hand.Refused):
+                briefs.cancel(bad)
 
     def test_the_hand_takes_add_from_the_command_line(self):
         env = dict(os.environ)
