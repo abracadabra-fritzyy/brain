@@ -167,9 +167,15 @@ def _migrate(conn: sqlite3.Connection) -> None:
             + ", payload = " + live.format(col="payload")
             + ", updated_at = ?"
             " WHERE id = surface || ':' || kind || ':' || ref AND status = 'done'"
-            " AND EXISTS (SELECT 1 FROM stimuli s2"
-            " WHERE s2.surface || ':' || s2.kind || ':' || s2.ref = stimuli.id"
-            " AND s2.id <> stimuli.id AND s2.status IN ('pending', 'taken'))",
+            # Drive from the padded live duplicates (the rare rows) and
+            # find their canonical rows by indexed id, instead of testing
+            # the concatenated identity against every live row for every
+            # done row — O(done x live) on a clean inbox, under the write
+            # lock (CodeRabbit on #1114).
+            " AND id IN (SELECT s2.surface || ':' || s2.kind || ':' || s2.ref"
+            " FROM stimuli s2"
+            " WHERE s2.id <> s2.surface || ':' || s2.kind || ':' || s2.ref"
+            " AND s2.status IN ('pending', 'taken'))",
             (now,),
         )
         conn.execute(
