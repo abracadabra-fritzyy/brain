@@ -1049,9 +1049,20 @@ def _has_dotted_domain(url: str) -> bool:
     nothing but a bare run behind it (CodeRabbit on #1113)."""
     host = url.split("://", 1)[1].split("/")[0].split("?")[0].split("#")[0].split(":")[0]
     labels = host.rstrip(".").split(".")
-    return (len(labels) >= 2
-            and all(_domain_label_ok(label) for label in labels)
-            and len(labels[-1]) >= 2 and labels[-1].isalpha())
+    if len(labels) < 2 or not all(_domain_label_ok(label) for label in labels):
+        return False
+    tld = labels[-1]
+    if len(tld) >= 2 and tld.isalpha():
+        return True
+    # A punycode TLD (xn--p1ai for .рф) is not alphabetic, but X
+    # shortens it like its Unicode form; accept it only when it really
+    # IDNA-decodes to an alphabetic label (CodeRabbit on #1113).
+    if re.fullmatch(r"xn--[a-z0-9-]+", tld, re.IGNORECASE):
+        try:
+            return tld.encode("ascii").decode("idna").isalpha()
+        except UnicodeError:
+            return False
+    return False
 
 
 def _keycap_length(text: str, i: int) -> int:
@@ -1094,11 +1105,33 @@ def _x_length(text: str, limit: int | None = None) -> int:
                 continue
             # Not a URL X would shorten: fall through and count it
             # character by character like any other text.
+        elif text[i].isalnum() and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in "._/@-")):
+            # X also shortens a scheme-less dotted-domain URL
+            # (example.com/path) to 23 (tiny-terminal / CodeRabbit on
+            # #1113). Only a token starting here can be one, so scan it
+            # once; a token without a dotted domain falls through and is
+            # counted character by character, with no rescan inside it.
+            end = i
+            while end < len(text) and not text[end].isspace():
+                end += 1
+            if "." in text[i:end] and _has_dotted_domain("https://" + text[i:end]):
+                length += 23
+                i = end
+                continue
         char = text[i]
         if _is_emoji_base(char):
             i += 1
             if 0x1F1E6 <= ord(char) <= 0x1F1FF and i < len(text) and 0x1F1E6 <= ord(text[i]) <= 0x1F1FF:
                 i += 1  # a flag is two regional indicators, one emoji
+            if ord(char) == 0x1F3F4:
+                # A subdivision flag is the black flag plus a tag sequence
+                # (U+E0020-U+E007E, ended by U+E007F): one emoji, weighed
+                # 2, not 2 plus 2 per tag character (CodeRabbit on #1113).
+                j = i
+                while j < len(text) and 0xE0020 <= ord(text[j]) <= 0xE007E:
+                    j += 1
+                if j > i and j < len(text) and ord(text[j]) == 0xE007F:
+                    i = j + 1
             while i < len(text):
                 point = ord(text[i])
                 if point == 0xFE0F or 0x1F3FB <= point <= 0x1F3FF or point == 0x20E3:

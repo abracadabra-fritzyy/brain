@@ -766,6 +766,28 @@ class TagsAccountWindowTest(unittest.TestCase):
         self.assertTrue(posting_rules.tags_account("https://例え.jp/" + "x" * 260 + " @tinyterminal_", "tinyterminal_"))
         self.assertTrue(posting_rules.tags_account("https://example.日本/" + "x" * 260 + " @tinyterminal_", "tinyterminal_"))
 
+    def test_a_punycode_tld_before_the_tag_counts_as_23(self):
+        # Regression: CodeRabbit on #1113 — the TLD check required
+        # isalpha(), so https://example.xn--p1ai/ counted at full length
+        # while its Unicode equivalent example.рф counted 23.
+        self.assertTrue(posting_rules.tags_account("https://example.xn--p1ai/" + "x" * 260 + " @tinyterminal_", "tinyterminal_"))
+
+    def test_a_schemeless_url_before_the_tag_counts_as_23(self):
+        # Regression: tiny-terminal / CodeRabbit on #1113 — X shortens a
+        # scheme-less dotted-domain URL to 23 too; counting its path at
+        # full length refused a tag X counts inside the window. A bare
+        # run with no dotted domain still counts at full length.
+        self.assertTrue(posting_rules.tags_account("example.com/" + "x" * 260 + " @tinyterminal_", "tinyterminal_"))
+        self.assertFalse(posting_rules.tags_account("x" * 270 + " @tinyterminal_", "tinyterminal_"))
+
+    def test_a_subdivision_flag_before_the_tag_counts_as_two(self):
+        # Regression: tiny-terminal / CodeRabbit on #1113 — the England
+        # flag is U+1F3F4 plus six tag characters; X weighs the whole
+        # sequence as one emoji (2), the fallback weighed 14.
+        england = "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"
+        self.assertTrue(posting_rules.tags_account("x" * 263 + england + " @tinyterminal_", "tinyterminal_"))
+        self.assertFalse(posting_rules.tags_account("x" * 264 + england + " @tinyterminal_", "tinyterminal_"))
+
     def test_a_keycap_before_the_tag_counts_as_two(self):
         # Regression: CodeRabbit on #1113 — a keycap ("1" + VS16 + U+20E3)
         # is one emoji and weighs 2; the fallback counted its three code
