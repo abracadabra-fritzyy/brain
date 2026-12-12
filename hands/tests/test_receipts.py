@@ -1288,6 +1288,34 @@ class DiaryDaysTest(ReceiptsCase):
         self.assertIn("does not verify", out["days"]["refused"])
         self.assertGreater(out["issued"], 0)
 
+    def test_a_page_for_a_day_that_never_was_is_not_a_finished_day(self):
+        # 2026-02-30 and 2026-04-31 match the YYYY-MM-DD shape and sort
+        # before today, but no such days exist: they are not finished
+        # days, and a chain line naming one does not verify.
+        self.pages()
+        self.page("2026-02-30", "# a day that never was\n")
+        self.page("2026-04-31", "# another one\n")
+        self.secrets("DIARY_PUBLISH=1\n")
+        preview = self.scratch / "preview"
+        code, out = self.run_receipts("--preview", str(preview))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["days"]["published"], ["2026-09-13", "2026-09-14"])
+        self.assertFalse((preview / "days" / "2026-02-30.md").exists())
+        self.assertFalse((preview / "days" / "2026-04-31.md").exists())
+
+        root = self.scratch / "chain"
+        (root / "days").mkdir(parents=True)
+        (root / "days" / "2026-02-30.md").write_text("# a day that never was\n")
+        line = receipts.diary_days.canonical({
+            "seq": 1, "date": "2026-02-30",
+            "sha256": receipts.diary_days.page_hash("# a day that never was\n"),
+            "prev": receipts.diary_days.GENESIS})
+        (root / "days" / "chain.jsonl").write_text(line + "\n")
+        (root / "days" / "head.json").write_text(receipts.diary_days.canonical(
+            {"seq": 1, "hash": receipts.diary_days.line_hash(line)}) + "\n")
+        with self.assertRaises(hand.Refused):
+            receipts.diary_days.verify(root)
+
     def test_the_preview_writes_the_pages_unscreened_and_asks_no_guard(self):
         self.pages()
         self.secrets("DIARY_PUBLISH=1\n")

@@ -58,6 +58,17 @@ MAX_PER_RUN = 7
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
+def _is_day(text: object) -> bool:
+    """A YYYY-MM-DD string naming a day that exists (not 2026-02-30)."""
+    if not isinstance(text, str) or not DATE.fullmatch(text):
+        return False
+    try:
+        dt.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
 def enabled() -> bool:
     return hand.flag(FLAG, False)
 
@@ -84,7 +95,7 @@ def source_pages() -> list[tuple[str, Path]]:
     today = _today()
     found = []
     for path in sorted(folder.glob("*.md")) if folder.is_dir() else []:
-        if DATE.fullmatch(path.stem) and path.stem < today:
+        if _is_day(path.stem) and path.stem < today:
             found.append((path.stem, path))
     return found
 
@@ -102,7 +113,7 @@ def verify(root: Path) -> tuple[int, str, set[str]]:
         except ValueError:
             raise hand.Refused("the days chain does not verify", at=f"chain.jsonl:{number}") from None
         if (not isinstance(entry, dict) or canonical(entry) != line or entry.get("seq") != seq + 1
-                or entry.get("prev") != prev or not DATE.fullmatch(str(entry.get("date")))):
+                or entry.get("prev") != prev or not _is_day(entry.get("date"))):
             raise hand.Refused("the days chain does not verify", at=f"chain.jsonl:{number}")
         page = root / DAYS_DIR / f"{entry['date']}.md"
         if not page.is_file() or page_hash(page.read_text(encoding="utf-8")) != entry.get("sha256"):
