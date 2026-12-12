@@ -48,6 +48,12 @@ class FeedsTest(Scratch):
              "descendants": 0, "time": int(T0 - HOUR)},
         ])
 
+    def test_a_feed_entry_that_is_not_an_id_is_left_out_not_a_lost_feed(self):
+        self.feed("top", [None, "x", 3, True, 9])
+        self.items(story(3, "Show HN: a crab"), story(9, "An old one"))
+        got = reads.stories("top", 2)
+        self.assertEqual([row["id"] for row in got["stories"]], [3, 9])
+
     def test_feeds_and_items_are_cached(self):
         self.feed("new", [1])
         self.items(story(1))
