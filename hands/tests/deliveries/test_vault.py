@@ -133,6 +133,21 @@ class SealTest(VaultTest):
         self.assertEqual(vault.listing()["deliveries"][0]["status"], "asking")
         self.assertEqual(vault.take(number, "y" * vault.MAX_ADDRESS_CHARS)["status"], "sealed")
 
+    def test_an_empty_answer_is_refused_and_the_ask_stays_open(self):
+        # A DM with no words (an attachment or a sticker) is not where to
+        # send anything: sealing it would close the ask on an empty
+        # address, and the real address in the next DM would reach the
+        # guard and the thread instead of the vault.
+        number = vault.open_({"conversation_id": CID, "for": "a cake"})["delivery"]
+        for blank in ("", "  \n\t "):
+            with self.subTest(blank=repr(blank)):
+                with self.assertRaises(hand.Refused) as got:
+                    vault.take(number, blank)
+                self.assertEqual(got.exception.detail.get("rule"), "empty")
+        self.assertEqual(vault.listing()["deliveries"][0]["status"], "asking")
+        self.assertEqual(vault.awaiting(CID), number)
+        self.assertEqual(vault.take(number, ADDRESS)["status"], "sealed")
+
     def test_an_event_handed_to_the_vault_is_remembered(self):
         number = vault.open_({"conversation_id": CID, "for": "a cake"})["delivery"]
         self.assertFalse(vault.taken("e2"))

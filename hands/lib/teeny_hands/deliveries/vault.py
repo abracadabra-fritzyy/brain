@@ -286,6 +286,13 @@ def take(number: int, text: str, event_id: str | None = None) -> Json:
                              " updated_at = ? WHERE id = ?", (event_id, now, number))
             return {"delivery": number, "status": "cancelled"}
         address = text.strip()
+        if not address:
+            # A DM with no words (an attachment, a sticker) is not where
+            # to send anything. Sealing it would close the ask on an
+            # empty address, and the real one in the next DM would reach
+            # the guard and the thread instead of the vault.
+            raise hand.Refused("an empty answer is no address; nothing was kept, ask them to send where it "
+                               "should go in words", rule="empty")
         if len(address) > MAX_ADDRESS_CHARS:
             raise hand.Refused(f"an address is at most {MAX_ADDRESS_CHARS} characters; nothing was kept, ask them to"
                                " send it shorter", rule="too_long")
