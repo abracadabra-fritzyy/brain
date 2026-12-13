@@ -230,7 +230,7 @@ class BaseTest(Scratch):
     def test_anything_else_is_refused_before_a_request(self):
         for bad in ("http://digg.test", "ftp://x", "digg.test", "https://", "https://digg.test/mcp",
                     "https://u:p@digg.test", "https://digg.test?x=1", "file:///etc/passwd",
-                    "https://digg.test:bad", "https://digg.test:99999", "https://[::1"):
+                    "https://digg.test:bad", "https://digg.test:99999", "https://digg.test:0", "https://[::1"):
             self.configure(TREND_DIGG_BASE=bad)
             with self.assertRaises(digg.DiggError, msg=bad) as caught:
                 digg.top("ai", 1)

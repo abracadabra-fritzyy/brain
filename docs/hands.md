@@ -1463,7 +1463,7 @@ answered as an SSE frame or plain JSON). No login, no key, no X API, no binary
 and no local store. A request carries only its JSON-RPC body and a generic
 User-Agent: nothing of this process's environment. `TREND_TIMEOUT_SECS` (30, 1
 to 120) bounds each request; `TREND_DIGG_BASE` (secrets/teeny.env, an https
-origin only) points both at another host, for tests. It replaces `digg-pp-cli`
+origin only) points both at another host, for tests; a base that is not an https origin — including one whose port is unreadable or outside 1-65535 — is refused with `failed` before any request. It replaces `digg-pp-cli`
 (Apache-2.0, `mvanhorn/printing-press-library`,
 `library/media-and-entertainment/digg`), whose Go dependency
 `github.com/enetx/http3` vanished from GitHub and broke the image build; the

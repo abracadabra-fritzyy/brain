@@ -94,7 +94,9 @@ def base() -> str:
         return BASE
     try:
         parts = urllib.parse.urlsplit(named)
-        _ = parts.port  # a port that is not a number in range is no origin
+        port = parts.port  # a port that is not a number in 1-65535 is no origin
+        if port is not None and not 1 <= port <= 65535:
+            raise ValueError
     except ValueError:
         raise DiggError("failed", "TREND_DIGG_BASE must be an https origin (https://host[:port]), nothing more") from None
     if parts.scheme != "https" or not parts.hostname or parts.path not in ("", "/") or parts.query or parts.fragment \
