@@ -323,8 +323,9 @@ Once a week, `brain/playbooks/offer-show.md` (job `offer-show`, Tuesdays 18:05 U
 `hands/requests vote-open` post: it runs `hands/x post` as a separate
 process, so the guard, the posting rules and `DRY_RUN` that hand keeps all
 apply, and the keys stay in the one hand that holds them. The answer is the
-one JSON object `hands/x` prints; an answer that is not an object is a
-`HandError`, not something the caller trips over. A refusal (exit 2) is
+one JSON object `hands/x` prints; an answer that is not an object, or that
+names a key twice (so only its last value would be read), is a `HandError`,
+not something the caller trips over. A refusal (exit 2) is
 raised as `Refused` with its detail; a dry run answers `dry_run` and no id.
 
 ## `guard`: the content filter

@@ -33,6 +33,14 @@ class XpostAnswer(unittest.TestCase):
             with self.assertRaises(hand.HandError, msg=(stdout, returncode)):
                 self.post_answering(stdout, returncode)
 
+    def test_an_answer_that_names_a_key_twice_is_no_answer(self):
+        # json.loads keeps the last value: {"dry_run": false, ..., "dry_run": true}
+        # would read as a dry run, so the caller records nothing and posts again.
+        for stdout in ('{"dry_run": false, "id": "1", "dry_run": true}\n',
+                       '{"id": "1", "id": "2"}\n'):
+            with self.assertRaises(hand.HandError, msg=stdout):
+                self.post_answering(stdout)
+
     def test_an_object_answer_is_returned_as_it_is(self):
         self.assertEqual(self.post_answering('{"dry_run": true}\n'), {"dry_run": True})
 

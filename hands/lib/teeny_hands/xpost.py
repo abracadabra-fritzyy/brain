@@ -14,6 +14,18 @@ from . import hand
 Json = dict[str, Any]
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> Json:
+    """One object, refusing a key named twice: json.loads would keep only
+    its last value, so `{"dry_run": false, ..., "dry_run": true}` would
+    read as a dry run and the caller would post again."""
+    out: Json = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"{key!r} named twice")
+        out[key] = value
+    return out
+
+
 def post(text: str, anchor: str) -> Json:
     """`hands/x post` with {text, anchor}: its answer, or Refused / HandError
     as it said. `anchor` names what the post is about (a first's key, the
@@ -28,7 +40,7 @@ def post(text: str, anchor: str) -> Json:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise hand.HandError(f"hands/x post: {type(exc).__name__}") from None
     try:
-        answer = json.loads(done.stdout.strip().splitlines()[-1])
+        answer = json.loads(done.stdout.strip().splitlines()[-1], object_pairs_hook=_no_repeats)
     except (ValueError, IndexError):
         raise hand.HandError(f"hands/x post answered no JSON (exit {done.returncode})") from None
     if not isinstance(answer, dict):
