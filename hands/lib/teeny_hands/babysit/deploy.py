@@ -171,8 +171,16 @@ def _path() -> Path:
 
 
 def _read() -> Json | None:
+    def no_repeats(pairs: list[tuple[str, Any]]) -> Json:
+        out: Json = {}
+        for key, value in pairs:
+            if key in out:
+                raise ValueError(f"{key!r} given twice")
+            out[key] = value
+        return out
+
     try:
-        value = json.loads(_path().read_text(encoding="utf-8"))
+        value = json.loads(_path().read_text(encoding="utf-8"), object_pairs_hook=no_repeats)
     except (OSError, ValueError):
         return None
     return value if isinstance(value, dict) and isinstance(value.get("sha"), str) else None

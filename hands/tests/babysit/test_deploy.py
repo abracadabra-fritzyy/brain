@@ -222,6 +222,15 @@ class DeployTest(DeployScratch):
     def test_nothing_pending_is_nothing_to_do(self):
         self.assertIsNone(deploy.run())
 
+    def test_a_pending_deploy_that_names_its_sha_twice_is_no_pending_deploy(self):
+        # The last sha must not silently win: a torn or hand-edited
+        # pending file would deploy a commit nobody queued.
+        sha = self.merged({"brain/playbooks/morning.md": "say gm later\n"})
+        path = hand.state_dir() / deploy.PENDING
+        path.write_text('{"repo": "%s", "number": 7, "sha": "%s", "sha": "%s"}\n' % (REPO, self.start, sha))
+        self.assertIsNone(deploy.run())
+        self.assertEqual(self.head(), self.start)
+
     def test_the_sweep_runs_a_pending_deploy_last(self):
         self.gh.route("GET", f"/repos/{REPO}/pulls", [])
         self.gh.route("GET", f"/repos/{DIARY}/pulls", [])
