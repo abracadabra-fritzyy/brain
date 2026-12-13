@@ -2367,7 +2367,10 @@ caption. Refused, nothing saved: an unknown template (`template`), the
 wrong number of lines (`lines`, with `want`), a picture on a template with
 no slot or one the service could not read (`overlay`), a render the service
 would not make (`render`), a line it found too long (`text`). The service
-down or answering garbage is an error (`ok: false`, exit 1). Under
+down or answering garbage is an error (`ok: false`, exit 1). A listing,
+template or render answer that names a key twice is read the same way:
+not JSON, a `HandError`, never its last value, and nothing is rendered
+or saved from it. Under
 `DRY_RUN` the template is looked up and rendered and nothing is written.
 The templates are third-party pictures in common use (film stills, cartoons,
 stock photos); memegen's licence (MIT) covers its code, not those pictures.
