@@ -110,8 +110,17 @@ def _open(method: str, path: str, body: Any = None, timeout: float = 30.0,
 
 def _json(method: str, path: str, body: Any = None) -> tuple[int, Any]:
     status, _, raw = _open(method, path, body)
+
+    def no_repeats(pairs: list[tuple[str, Any]]) -> Json:
+        out: Json = {}
+        for key, value in pairs:
+            if key in out:
+                raise ValueError(f"{key!r} given twice")
+            out[key] = value
+        return out
+
     try:
-        return status, json.loads(raw or b"null")
+        return status, json.loads(raw or b"null", object_pairs_hook=no_repeats)
     except ValueError:
         raise hand.HandError(f"the meme service answered {status} with something that is not JSON") from None
 

@@ -55,6 +55,8 @@ class FakeMemegen:
         self.image_status = 200
         self.image_type = "image/png"
         self.image_body = png()
+        self.listing_body = None
+        self.template_body = None
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -72,8 +74,10 @@ class FakeMemegen:
             def do_GET(self):
                 path = urlsplit(self.path).path
                 if path == "/templates/":
-                    return self.send(200, TEMPLATES)
+                    return self.send(200, fake.listing_body if fake.listing_body is not None else TEMPLATES)
                 if path.startswith("/templates/"):
+                    if fake.template_body is not None:
+                        return self.send(200, fake.template_body)
                     found = [t for t in TEMPLATES if t["id"] == path.split("/", 2)[2]]
                     return self.send(200, found[0]) if found else self.send(404, {"error": "no such template"})
                 if path.startswith("/images/"):
@@ -136,6 +140,19 @@ class ListingTest(Service):
     def test_a_query_matches_every_word_in_the_id_name_or_keywords(self):
         self.assertEqual([t["id"] for t in templates.listing("hotline drake", 50)["templates"]], ["drake"])
         self.assertEqual(templates.listing("nothing like it", 50)["templates"], [])
+
+    def test_an_answer_that_names_a_key_twice_is_not_json(self):
+        # A repeated id or line count must not silently keep its last
+        # value: the writer would be shown one template and render another.
+        self.fake.listing_body = b'[{"id": "drake", "id": "cmm", "name": "x", "lines": 1}]'
+        with self.assertRaises(hand.HandError) as caught:
+            templates.listing(None, 50)
+        self.assertIn("not JSON", str(caught.exception))
+        self.fake.template_body = b'{"id": "drake", "name": "x", "lines": 2, "lines": 1}'
+        with self.assertRaises(hand.HandError) as caught:
+            templates.render({"template": "drake", "lines": ["a"]})
+        self.assertIn("not JSON", str(caught.exception))
+        self.assertEqual(self.fake.posted, [])
 
     def test_max_cuts_the_list_but_not_the_count(self):
         got = templates.listing(None, 1)
