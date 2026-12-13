@@ -784,7 +784,10 @@ in `policy.REQUIRED_CHECKS` was green at that pull request's head (`frozen`
 may be skipped: it runs on Teeny's own only). `check.yml` runs on pull
 requests, so main's own commits carry no checks. Anything else (a red,
 missing or running check, a direct push, an answer GitHub would not give)
-is `deploy_held`, once per main commit, and asked again next sweep. The
+is `deploy_held`, once per main commit, and asked again next sweep. A
+pending file that cannot be read (not JSON, a key named twice, no sha)
+deploys nothing, and `lag` names it (`deploy-pending.json` cannot be
+read) rather than reporting an empty queue. The
 sweep runs the pending deploy last, every 10 minutes until done, and only
 while `BABYSIT_SELF_MERGE=1`. It brings the live checkout (`TEENY_ROOT`, the
 one `bin/spine` runs) to the merge in the order `bin/lib/live_checkout.py`

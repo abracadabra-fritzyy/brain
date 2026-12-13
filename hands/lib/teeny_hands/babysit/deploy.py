@@ -487,6 +487,11 @@ def _why(held: str | None) -> str:
         return f"held: {held}"
     pending = _read()
     if pending is None:
+        if _path().exists():
+            # There is a pending file, but it cannot be read (not JSON, a
+            # key named twice, no sha): its contents stay undeployed, and
+            # that is not an empty queue.
+            return f"the pending deploy file {PENDING} cannot be read; nothing in it is deployed"
         return "nothing is queued" + ("" if policy.deploy_all_on() else " (BABYSIT_DEPLOY_ALL is off)")
     for key in ("refused", "waiting", "dry_run"):
         if pending.get(key):

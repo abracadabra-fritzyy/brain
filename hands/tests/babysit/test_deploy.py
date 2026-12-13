@@ -304,6 +304,22 @@ class LagTest(DeployScratch):
         self.assertEqual(self.verbs(), ["deploy_behind"])
         self.assertEqual(self.head(), self.start)  # it only looks
 
+    def test_an_unreadable_pending_file_is_named_not_an_empty_queue(self):
+        # A pending file that cannot be read (here: its sha named twice)
+        # stays undeployed, and lag must say so, naming the file, instead
+        # of reporting an empty queue.
+        sha = self.merged({"docs/notes.md": "later\n"})
+        path = hand.state_dir() / deploy.PENDING
+        path.write_text('{"repo": "%s", "number": 7, "sha": "%s", "sha": "%s"}\n' % (REPO, self.start, sha))
+        self.advance(0)
+        self.assertIsNone(deploy.lag())
+        self.advance(31)
+        out = deploy.lag()
+        self.assertIn(deploy.PENDING, out["why"])
+        self.assertIn("cannot be read", out["why"])
+        self.assertNotIn("nothing is queued", out["why"])
+        self.assertEqual(self.head(), self.start)  # its contents stay undeployed
+
     def test_catching_up_clears_the_marker(self):
         self.merged({"docs/notes.md": "later\n"})
         self.advance(0)
