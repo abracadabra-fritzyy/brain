@@ -19,7 +19,7 @@ _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
 #: three digits for the governorate, sector and zone, and four
 #: more for the delivery point (P1262315, P6100154). The capital
 #: P names it, so a lowercase lookalike stands.
-_PALESTINIAN_POSTAL = re.compile(r"(?<![^\W_])P\d{3} ?\d{4}(?![^\W_])")
+_PALESTINIAN_POSTAL = re.compile(r"(?<![^\W_])P[1-9]\d{2} ?\d{4}(?![^\W_])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.

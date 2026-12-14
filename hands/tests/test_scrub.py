@@ -42,6 +42,8 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub('code P1262315A ok'), 'code P1262315A ok')
         self.assertEqual(scrub('code P126 ok'), 'code P126 ok')
         self.assertEqual(scrub('code P126-2315 ok'), 'code P126-2315 ok')
+        self.assertEqual(scrub('code P0123456 ok'), 'code P0123456 ok')
+        self.assertEqual(scrub('code P012 3456 ok'), 'code P012 3456 ok')
         self.assertEqual(scrub('A' * 16 + '_' + 'P1262315' + '_' + 'B' * 16), '[redacted]')
 
     def test_a_host_glued_to_a_key_like_suffix_goes_whole(self):
