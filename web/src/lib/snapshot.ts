@@ -9,7 +9,7 @@
  */
 
 import type { Receipts } from './receipts'
-import { realDate, STAT_METRICS, type StatSource, type Stats } from './stats'
+import { realDate, realTimestamp, STAT_METRICS, type StatSource, type Stats } from './stats'
 
 export type HomeSnapshot = {
   generatedAt: string
@@ -50,8 +50,7 @@ function isReceiptEntry(value: unknown): boolean {
     value.seq >= 1 &&
     typeof value.kind === 'string' &&
     /^[a-z.-]{1,40}$/.test(value.kind) &&
-    typeof value.at === 'string' &&
-    !Number.isNaN(Date.parse(value.at)) &&
+    realTimestamp(value.at) &&
     (value.url === undefined || isSafeHttpsUrl(value.url))
   )
 }
@@ -86,8 +85,7 @@ function isWindow(value: unknown): boolean {
   if (value === undefined) return true
   if (!isObject(value)) return false
   return (
-    typeof value.from === 'string' &&
-    !Number.isNaN(Date.parse(value.from)) &&
+    realTimestamp(value.from) &&
     typeof value.count === 'number' &&
     Number.isSafeInteger(value.count) &&
     value.count >= 1 &&
@@ -168,7 +166,7 @@ function isConsistentReceipts(receipts: Record<string, unknown>): boolean {
 
 /** The snapshot if it has the expected shape, otherwise undefined. */
 export function checkSnapshot(body: unknown): HomeSnapshot | undefined {
-  if (!isObject(body) || typeof body.generatedAt !== 'string' || Number.isNaN(Date.parse(body.generatedAt))) {
+  if (!isObject(body) || !realTimestamp(body.generatedAt)) {
     return undefined
   }
   for (const key of KEYS) {

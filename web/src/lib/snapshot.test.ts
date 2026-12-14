@@ -34,6 +34,30 @@ describe("checkSnapshot", () => {
     expect(checkSnapshot(null)).toBeUndefined()
   })
 
+  it("refuses a time that is no real moment, not one Date.parse rolls into another day", () => {
+    // Date.parse reads 2026-02-30 as 2026-03-02 and 24:00 as the next
+    // day, so a snapshot stamped with either would print a day it never
+    // named; a spelled-out date is read in the reader's timezone, not UTC.
+    expect(checkSnapshot({ ...HOME, generatedAt: "2026-02-30T12:00:00.000Z" })).toBeUndefined()
+    expect(checkSnapshot({ ...HOME, generatedAt: "Dec 14 2026" })).toBeUndefined()
+    expect(
+      checkSnapshot({
+        ...HOME,
+        receipts: { ...HOME.receipts, latest: [{ seq: 1, kind: "x.post", at: "2026-02-30T00:00:00Z" }] },
+      }),
+    ).toBeUndefined()
+    expect(
+      checkSnapshot({
+        ...HOME,
+        receipts: {
+          ...HOME.receipts,
+          tally: [{ kind: "x.post", count: 3 }],
+          window: { from: "2026-11-28T24:00:00Z", count: 3, complete: false },
+        },
+      }),
+    ).toBeUndefined()
+  })
+
   it("refuses snapshots whose receipts or stats sections lack required source, url, or live fields", () => {
     expect(checkSnapshot({ ...HOME, receipts: {} })).toBeUndefined()
     expect(checkSnapshot({ ...HOME, receipts: { ...HOME.receipts, source: "bogus" } })).toBeUndefined()

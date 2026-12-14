@@ -52,6 +52,22 @@ export function realDate(value: unknown): value is string {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value
 }
 
+const TIMESTAMP = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
+
+/**
+ * An ISO timestamp naming a moment that exists. Date.parse alone is not
+ * enough: it rolls 2026-02-30 into 2026-03-02 and 24:00 into the next
+ * day, and reads a spelled-out date in the reader's timezone, so the
+ * page would print a day the snapshot never named.
+ */
+export function realTimestamp(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const match = TIMESTAMP.exec(value)
+  if (!match || !realDate(match[1])) return false
+  if (Number(match[2]) > 23 || Number(match[3]) > 59 || Number(match[4]) > 59) return false
+  return !Number.isNaN(Date.parse(value))
+}
+
 /** stats/latest.json as the site may show it; undefined when it is not well-formed or holds nothing allowed. */
 export function parseStats(text: string): Snapshot | undefined {
   let parsed: unknown
