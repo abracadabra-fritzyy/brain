@@ -139,7 +139,7 @@ class SealTest(VaultTest):
         # address, and the real address in the next DM would reach the
         # guard and the thread instead of the vault.
         number = vault.open_({"conversation_id": CID, "for": "a cake"})["delivery"]
-        for blank in ("", "  \n\t "):
+        for blank in ("", "  \n\t ", "\u200b", "\ufeff", " \u200b\ufeff "):
             with self.subTest(blank=repr(blank)):
                 with self.assertRaises(hand.Refused) as got:
                     vault.take(number, blank)
