@@ -19,7 +19,7 @@ _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
 #: written with its country prefix for mail from abroad (CR-10101). The
 #: prefix and capitals name it, so a bare number or a
 #: lowercase lookalike stands.
-_COSTA_RICAN_POSTAL = re.compile(r"(?<![^\W_])CR[-\u2010\u2011\u2012\u2013\u2014\u2212\uff0d]\d{5}(?:[-\u2010\u2011\u2012\u2013\u2014\u2212\uff0d]\d{4})?(?![-\u2010\u2011\u2012\u2013\u2014\u2212\uff0d]\d)(?![^\W_])")
+_COSTA_RICAN_POSTAL = re.compile(r"(?<![^\W_])CR[-\u2010\u2011\u2012\u2013\u2014\u2212\uff0d\u2015\ufe58\ufe63\u00ad]\d{5}(?:[-\u2010\u2011\u2012\u2013\u2014\u2212\uff0d\u2015\ufe58\ufe63\u00ad]\d{4})?(?![-\u2010\u2011\u2012\u2013\u2014\u2212\uff0d\u2015\ufe58\ufe63\u00ad]\d)(?![^\W_])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
