@@ -4308,6 +4308,17 @@ and non-negative prices in a sane OHLC range. Every refusal raises
 `HandError` and stores nothing: the previously stored window is kept,
 never replaced by a bad answer.
 
+## `scrub`: one line safe to publish
+
+`teeny_hands/scrub.py` takes addresses and key-like strings out of a line
+before it is published, replacing them with `[address]` / `[redacted]`.
+Nicaraguan postal codes are recognised with their country prefix --
+`NI-52000`, `NI-11001` -- and replaced with
+`[address]`. The prefix and capitals name it, so a lowercase lookalike, a bare
+number, a short, long or letter-glued lookalike, or a code glued to a
+Unicode alphanumeric neighbour stands; an underscore-wrapped code is
+still taken out.
+
 ## Rules the tests pin
 
 1. The gap and the posting lock: a lock plus a transaction, with the gap
