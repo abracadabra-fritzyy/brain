@@ -3849,7 +3849,11 @@ How an address travels:
    (`[sealed: … delivery #N …]`) and no ciphertext. The thread reads the mark and
    can say thanks. The mind gets an `x · dm-delivery` stimulus saying it
    arrived and how many lines it has. "cancel" closes the delivery instead.
-   An answer that cannot be sealed (no key) is `held` and kept nowhere.
+   An answer with no words — empty, whitespace only, or only invisible
+   format characters (Unicode category Cf, such as a zero-width space or a
+   byte-order mark) — is refused (`rule: empty`) and nothing is sealed, so
+   the ask stays open for the real address in a later DM. An answer that
+   cannot be sealed (no key) is `held` and kept nowhere.
 3. The mind ties it to the rent job with `link_delivery` `{delivery, job}`.
    The brief itself names a city only, as `rent` requires.
 4. Once someone is hired, the mind writes `{{delivery:N}}` in its
