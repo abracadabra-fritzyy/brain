@@ -18,7 +18,7 @@ _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
 #: An Iranian postal code is an address too: ten digits, written
 #: with a hyphen after the fifth (11369-13111). The hyphenated
 #: shape names it, so a bare ten-digit number stands.
-_IRANIAN_POSTAL = re.compile(r"(?<![^\W_])\d{5}[-\u2010\u2011\u2012\u2013\u2014\u2212\uff0d]\d{5}(?![^\W_])")
+_IRANIAN_POSTAL = re.compile(r"(?<![^\W_])[1-9]\d{4}[-\u2010\u2011\u2012\u2013\u2014\u2212\uff0d]\d{5}(?![^\W_])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
