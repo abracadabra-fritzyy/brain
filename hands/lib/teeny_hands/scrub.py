@@ -19,7 +19,7 @@ _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
 #: its country prefix for mail from abroad (LV-1001, LV-3401). The
 #: prefix and capitals name it, so a bare four-digit number or a
 #: lowercase lookalike stands.
-_LATVIAN_POSTAL = re.compile(r"(?<![A-Za-z0-9])LV-\d{4}(?![A-Za-z0-9])")
+_LATVIAN_POSTAL = re.compile(r"(?<![^\W_])LV-\d{4}(?![^\W_])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
@@ -40,6 +40,7 @@ def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = " ".join(str(text).split())
     line = _URL.sub("[url]", line)
     line = _EMAIL.sub("[address]", line)
+    line = _KEYISH.sub("[redacted]", line)
     line = _LATVIAN_POSTAL.sub("[address]", line)
     line = _IPV6_QUAD.sub("[host]", line)
     line = _IPV6.sub("[host]", line)

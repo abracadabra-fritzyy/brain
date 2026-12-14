@@ -35,6 +35,11 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("code LV-10010 ok"), "code LV-10010 ok")
         self.assertEqual(scrub("code LV1001 ok"), "code LV1001 ok")
         self.assertEqual(scrub("code XLV-1001 ok"), "code XLV-1001 ok")
+        self.assertEqual(scrub("code \u0101LV-1001 ok"), "code \u0101LV-1001 ok")
+        self.assertEqual(scrub("code LV-1001\u0101 ok"), "code LV-1001\u0101 ok")
+        self.assertEqual(scrub("code LV-1001\uff15 ok"), "code LV-1001\uff15 ok")
+        self.assertEqual(scrub("code _LV-1001_ ok"), "code _[address]_ ok")
+        self.assertEqual(scrub("A" * 16 + "_LV-1001_" + "B" * 16), "[redacted]")
 
     def test_clock_times_and_scope_separators_survive(self):
         self.assertEqual(scrub("meet at 12:34:56 today"),
