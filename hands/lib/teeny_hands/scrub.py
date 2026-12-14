@@ -15,6 +15,12 @@ _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: but every other scrub consumer (moltbook material, bin/health) left
 #: them standing.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A Rodrigues postal code is an address too: the letter R
+#: and four digits (R5126), written with the MU country
+#: prefix for mail from abroad (MU-R5126). The prefix and
+#: capitals name it, so a bare code or a lowercase
+#: lookalike stands.
+_RODRIGUES_POSTAL = re.compile(r"(?<![^\W_])MU[-\u2010\u2011\u2012\u2013\u2014\u2212\uff0d]R\d{4}(?![^\W_])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
@@ -39,4 +45,5 @@ def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = _IPV6.sub("[host]", line)
     line = _HOST.sub("[host]", line)
     line = _KEYISH.sub("[redacted]", line)
+    line = _RODRIGUES_POSTAL.sub("[address]", line)
     return line if len(line) <= max_chars else line[:max_chars].rstrip() + "..."
