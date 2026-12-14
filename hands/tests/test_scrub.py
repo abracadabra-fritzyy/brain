@@ -26,6 +26,34 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("[::ffff:10.0.0.1]:80"), "[[host]]:80")
         self.assertEqual(scrub("plain 192.0.2.1:8080 stays one host"), "plain [host] stays one host")
 
+
+    def test_a_saint_lucian_postal_code_is_taken_out(self):
+        self.assertEqual(scrub('addr LC04 101 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr LC04101 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('code éLC04 101 ok'), 'code éLC04 101 ok')
+        self.assertEqual(scrub('code LC04 101٢ ok'), 'code LC04 101٢ ok')
+        self.assertEqual(scrub('code _LC04 101_ ok'), 'code _[address]_ ok')
+        self.assertEqual(scrub('AAAAAAAAAAAAAAAA_LC04 101_BBBBBBBBBBBBBBBB'), 'AAAAAAAAAAAAAAAA_[address]_BBBBBBBBBBBBBBBB')
+        self.assertEqual(scrub('code lc04 101 ok'), 'code lc04 101 ok')
+        self.assertEqual(scrub('code 04 101 ok'), 'code 04 101 ok')
+        self.assertEqual(scrub('code LC04 10 ok'), 'code LC04 10 ok')
+        self.assertEqual(scrub('code LC04 1010 ok'), 'code LC04 1010 ok')
+        self.assertEqual(scrub('code LC0410 ok'), 'code LC0410 ok')
+        self.assertEqual(scrub('code LC-04 101 ok'), 'code LC-04 101 ok')
+        self.assertEqual(scrub('code XLC04 101 ok'), 'code XLC04 101 ok')
+        self.assertEqual(scrub('code LC04 101A ok'), 'code LC04 101A ok')
+
+    def test_a_host_glued_to_a_key_like_suffix_goes_whole(self):
+        # The key pass must not eat a host's last octet/group together
+        # with the suffix and leave the rest of the address standing.
+        suffix = "-" + "A" * 32
+        self.assertEqual(scrub("host 192.0.2.1" + suffix + " here"),
+                         "host [host][redacted] here")
+        self.assertEqual(scrub("host 2001:db8:0:0:0:0:2:1" + suffix + " here"),
+                         "host [host][redacted] here")
+        self.assertEqual(scrub("host ::ffff:192.0.2.1" + suffix + " here"),
+                         "host [host][redacted] here")
+
     def test_clock_times_and_scope_separators_survive(self):
         self.assertEqual(scrub("meet at 12:34:56 today"),
                          "meet at 12:34:56 today")
