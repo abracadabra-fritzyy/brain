@@ -30,6 +30,8 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub('addr CP 1120 ok'), 'addr [address] ok')
         self.assertEqual(scrub('addr CP1101 ok'), 'addr [address] ok')
         self.assertEqual(scrub('addr CP 2101 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr C.P. 1120 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr CP: 1120 ok'), 'addr [address] ok')
         self.assertEqual(scrub('code éCP 1120 ok'), 'code éCP 1120 ok')
         self.assertEqual(scrub('code CP 1120٢ ok'), 'code CP 1120٢ ok')
         self.assertEqual(scrub('code _CP 1120_ ok'), 'code _[address]_ ok')
