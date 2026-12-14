@@ -26,6 +26,41 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("[::ffff:10.0.0.1]:80"), "[[host]]:80")
         self.assertEqual(scrub("plain 192.0.2.1:8080 stays one host"), "plain [host] stays one host")
 
+
+    def test_the_anguillan_postal_code_is_taken_out(self):
+        self.assertEqual(scrub('addr AI-2640 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr AI–2640 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr AI‐2640 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr AI−2640 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr AI－2640 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr AI―2640 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr AI﹘2640 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr AI﹣2640 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr AI\xad2640 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('code éAI-2640 ok'), 'code éAI-2640 ok')
+        self.assertEqual(scrub('code AI-2640٢ ok'), 'code AI-2640٢ ok')
+        self.assertEqual(scrub('code _AI-2640_ ok'), 'code _[address]_ ok')
+        self.assertEqual(scrub('AAAAAAAAAAAAAAAA_AI-2640_BBBBBBBBBBBBBBBB'), '[redacted]')
+        self.assertEqual(scrub('code ai-2640 ok'), 'code ai-2640 ok')
+        self.assertEqual(scrub('code 2640 ok'), 'code 2640 ok')
+        self.assertEqual(scrub('code AI-2641 ok'), 'code AI-2641 ok')
+        self.assertEqual(scrub('code AI2640 ok'), 'code AI2640 ok')
+        self.assertEqual(scrub('code AI-264 ok'), 'code AI-264 ok')
+        self.assertEqual(scrub('code AI-26400 ok'), 'code AI-26400 ok')
+        self.assertEqual(scrub('code XAI-2640 ok'), 'code XAI-2640 ok')
+        self.assertEqual(scrub('code AI-2640A ok'), 'code AI-2640A ok')
+
+    def test_a_host_glued_to_a_key_like_suffix_goes_whole(self):
+        # The key pass must not eat a host's last octet/group together
+        # with the suffix and leave the rest of the address standing.
+        suffix = "-" + "A" * 32
+        self.assertEqual(scrub("host 192.0.2.1" + suffix + " here"),
+                         "host [host][redacted] here")
+        self.assertEqual(scrub("host 2001:db8:0:0:0:0:2:1" + suffix + " here"),
+                         "host [host][redacted] here")
+        self.assertEqual(scrub("host ::ffff:192.0.2.1" + suffix + " here"),
+                         "host [host][redacted] here")
+
     def test_clock_times_and_scope_separators_survive(self):
         self.assertEqual(scrub("meet at 12:34:56 today"),
                          "meet at 12:34:56 today")
