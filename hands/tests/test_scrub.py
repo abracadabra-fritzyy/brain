@@ -28,6 +28,9 @@ class ScrubTest(unittest.TestCase):
 
     def test_a_hungarian_postal_code_is_taken_out(self):
         self.assertEqual(scrub("addr HU-1051 ok"), "addr [address] ok")
+        self.assertEqual(scrub("addr H-1011 Budapest ok"), "addr [address] Budapest ok")
+        self.assertEqual(scrub("addr h-1011 ok"), "addr h-1011 ok")
+        self.assertEqual(scrub("code XH-1011 ok"), "code XH-1011 ok")
         self.assertEqual(scrub("addr HU\u20131051 ok"), "addr [address] ok")
         self.assertEqual(scrub("addr HU\u20101051 ok"), "addr [address] ok")
         self.assertEqual(scrub("addr HU\u22121051 ok"), "addr [address] ok")
