@@ -37,7 +37,14 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub('code 98714 ok'), 'code 98714 ok')
         self.assertEqual(scrub('code PF-9871 ok'), 'code PF-9871 ok')
         self.assertEqual(scrub('code PF-987140 ok'), 'code PF-987140 ok')
-        self.assertEqual(scrub('code PF 98714 ok'), 'code PF 98714 ok')
+        self.assertEqual(scrub('code PF 98714 ok'), 'code [address] ok')
+        self.assertEqual(scrub('addr PF\u201598714 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr PF\ufe6398714 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr PF\ufe5898714 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr PF\u00ad98714 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr PF\u200b-98714 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr PF-\u200b98714 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr PF-９８７１４ ok'), 'addr [address] ok')
         self.assertEqual(scrub('code XPF-98714 ok'), 'code XPF-98714 ok')
         self.assertEqual(scrub('code PF-98714A ok'), 'code PF-98714A ok')
         self.assertEqual(scrub('code PF-98814 ok'), 'code PF-98814 ok')
@@ -59,6 +66,14 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+
+    def test_zero_width_characters_do_not_split_redactions(self):
+        self.assertEqual(scrub("mail jane\u200b.doe@example.com ok"),
+                         "mail [address] ok")
+        self.assertEqual(scrub("see ht\u200btps://example.com/x ok"),
+                         "see [url] ok")
+        self.assertEqual(scrub("key sk-\u200babcdefghij ok"),
+                         "key [redacted] ok")
 
 if __name__ == "__main__":
     unittest.main()
