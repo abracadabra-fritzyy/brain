@@ -15,6 +15,11 @@ _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: but every other scrub consumer (moltbook material, bin/health) left
 #: them standing.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: An Isle of Man postcode is an address too: the IM area,
+#: a district digit (IM99 for PO boxes) and the inward code
+#: (IM1 1BN, IM9 5PJ, IM99 1PB). The inward letters never
+#: include C, I, K, M, O or V, which keeps lookalikes standing.
+_ISLE_OF_MAN_POSTAL = re.compile(r"(?<![^\W_])IM(?:[1-9]|99) ?\d[ABDEFGHJLNPQRSTUWXYZ]{2}(?![^\W_])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
@@ -39,4 +44,5 @@ def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = _IPV6.sub("[host]", line)
     line = _HOST.sub("[host]", line)
     line = _KEYISH.sub("[redacted]", line)
+    line = _ISLE_OF_MAN_POSTAL.sub("[address]", line)
     return line if len(line) <= max_chars else line[:max_chars].rstrip() + "..."

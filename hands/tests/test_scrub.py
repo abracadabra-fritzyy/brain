@@ -26,6 +26,33 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("[::ffff:10.0.0.1]:80"), "[[host]]:80")
         self.assertEqual(scrub("plain 192.0.2.1:8080 stays one host"), "plain [host] stays one host")
 
+    def test_an_isle_of_man_postcode_is_taken_out(self):
+        self.assertEqual(scrub('addr IM1 1BN ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr IM9 5PJ ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr IM99 1PB ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr IM1 4LR ok'), 'addr [address] ok')
+        self.assertEqual(scrub('code _IM1 1BN_ ok'), 'code _[address]_ ok')
+        self.assertEqual(scrub('code éIM1 1BN ok'), 'code éIM1 1BN ok')
+        self.assertEqual(scrub('code IM1 1BN٢ ok'), 'code IM1 1BN٢ ok')
+        self.assertEqual(scrub('code im1 1bn ok'), 'code im1 1bn ok')
+        self.assertEqual(scrub('code IM0 1BN ok'), 'code IM0 1BN ok')
+        self.assertEqual(scrub('code IM1 1IO ok'), 'code IM1 1IO ok')
+        self.assertEqual(scrub('code IM10 1AA ok'), 'code IM10 1AA ok')
+        self.assertEqual(scrub('code IM1 1B ok'), 'code IM1 1B ok')
+        self.assertEqual(scrub('code XIM1 1BN ok'), 'code XIM1 1BN ok')
+        self.assertEqual(scrub('code IM1 1BNA ok'), 'code IM1 1BNA ok')
+
+    def test_a_host_glued_to_a_key_like_suffix_goes_whole(self):
+        # The key pass must not eat a host's last octet/group together
+        # with the suffix and leave the rest of the address standing.
+        suffix = "-" + "A" * 32
+        self.assertEqual(scrub("host 192.0.2.1" + suffix + " here"),
+                         "host [host][redacted] here")
+        self.assertEqual(scrub("host 2001:db8:0:0:0:0:2:1" + suffix + " here"),
+                         "host [host][redacted] here")
+        self.assertEqual(scrub("host ::ffff:192.0.2.1" + suffix + " here"),
+                         "host [host][redacted] here")
+
     def test_clock_times_and_scope_separators_survive(self):
         self.assertEqual(scrub("meet at 12:34:56 today"),
                          "meet at 12:34:56 today")
