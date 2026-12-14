@@ -15,6 +15,12 @@ _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: but every other scrub consumer (moltbook material, bin/health) left
 #: them standing.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: An APO, FPO or DPO address line is an address too: the post
+#: office kind, the AA/AE/AP region code and the ZIP naming
+#: the unit's mail stop (APO AE 09021, FPO AP 96691,
+#: DPO AE 09498-0048). The capitals name it, so a lowercase
+#: lookalike or a wrong region code stands.
+_MILITARY_POSTAL = re.compile(r"(?<![^\W_])(?:APO|FPO|DPO) (?:AA|AE|AP) \d{5}(?:-\d{4})?(?![^\W_]|-\d)")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
@@ -39,4 +45,5 @@ def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = _IPV6.sub("[host]", line)
     line = _HOST.sub("[host]", line)
     line = _KEYISH.sub("[redacted]", line)
+    line = _MILITARY_POSTAL.sub("[address]", line)
     return line if len(line) <= max_chars else line[:max_chars].rstrip() + "..."
