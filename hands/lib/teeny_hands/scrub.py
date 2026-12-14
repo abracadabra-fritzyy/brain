@@ -15,6 +15,12 @@ _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: but every other scrub consumer (moltbook material, bin/health) left
 #: them standing.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A Bermudian postal code is an address too: two parish letters, a
+#: space and two digits for street addresses (HM 12, FL 07), or a pair
+#: ending in X for PO boxes (DV BX, HM GX); only the parish prefixes in
+#: use match, so a lookalike pair stands. The capitals name it, so a
+#: lowercase lookalike stands.
+_BERMUDIAN_POSTAL = re.compile(r"(?<![^\W_])(?:(?:CR|DD|DV|FL|GE|HM|HS|MA|PG|SB|SN|WK) (?:0[1-9]|1\d|20|BX)|HM [A-HJ-N]X)(?![^\W_])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
@@ -39,4 +45,5 @@ def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = _IPV6.sub("[host]", line)
     line = _HOST.sub("[host]", line)
     line = _KEYISH.sub("[redacted]", line)
+    line = _BERMUDIAN_POSTAL.sub("[address]", line)
     return line if len(line) <= max_chars else line[:max_chars].rstrip() + "..."
