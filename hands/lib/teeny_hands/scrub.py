@@ -22,8 +22,9 @@ _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
 _GUINEA_BISSAU_POSTAL = re.compile(r"(?<![^\W_])GW[- \u00ad\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d]\d{4}(?![^\W_])")
 #: Zero-width/format characters render as nothing, so a code split
 #: by one (a zero-width space before the dash) reads as the plain
-#: prefixed code; they are stripped before the postal pass so the
-#: split cannot hide it.
+#: prefixed code, an email, a URL scheme or a key; they are
+#: stripped at the top of scrub() so the split cannot hide it
+#: from any redaction pass.
 _ZERO_WIDTH = re.compile(r"[\u200b-\u200d\ufeff]")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
@@ -43,12 +44,12 @@ _KEYISH = re.compile(r"\b(?:sk|pk|ghp|gho|github_pat|xox[a-z]?|AKIA)[-_A-Za-z0-9
 
 def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = " ".join(str(text).split())
+    line = _ZERO_WIDTH.sub("", line)
     line = _URL.sub("[url]", line)
     line = _EMAIL.sub("[address]", line)
     line = _IPV6_QUAD.sub("[host]", line)
     line = _IPV6.sub("[host]", line)
     line = _HOST.sub("[host]", line)
     line = _KEYISH.sub("[redacted]", line)
-    line = _ZERO_WIDTH.sub("", line)
     line = _GUINEA_BISSAU_POSTAL.sub("[address]", line)
     return line if len(line) <= max_chars else line[:max_chars].rstrip() + "..."
