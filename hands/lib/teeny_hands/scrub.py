@@ -19,7 +19,13 @@ _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
 #: whole territory; it is an address too. The exact capitals
 #: name it, so a lowercase lookalike or a near miss
 #: (VA-00121) stands.
-_VATICAN_POSTAL = re.compile(r"(?<![^\W_])VA[-\u2010\u2011\u2012\u2013\u2014\u2212\uff0d]00120(?![^\W_])")
+_VATICAN_POSTAL = re.compile(r"(?<![^\W_])VA[- \u00ad\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d][0\uff10][0\uff10][1\uff11][2\uff12][0\uff10](?![^\W_])")
+#: Zero-width/format characters render as nothing, so a token
+#: split by one (a zero-width space before the dash, inside an
+#: email, a URL scheme or a key) reads as the plain token; they
+#: are stripped at the top of scrub() so the split cannot hide
+#: it from any redaction pass.
+_ZERO_WIDTH = re.compile(r"[\u200b-\u200d\ufeff]")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
@@ -38,6 +44,7 @@ _KEYISH = re.compile(r"\b(?:sk|pk|ghp|gho|github_pat|xox[a-z]?|AKIA)[-_A-Za-z0-9
 
 def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = " ".join(str(text).split())
+    line = _ZERO_WIDTH.sub("", line)
     line = _URL.sub("[url]", line)
     line = _EMAIL.sub("[address]", line)
     line = _IPV6_QUAD.sub("[host]", line)
