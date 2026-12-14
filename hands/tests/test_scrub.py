@@ -27,20 +27,20 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("plain 192.0.2.1:8080 stays one host"), "plain [host] stays one host")
 
     def test_a_vietnamese_postal_postal_code_is_taken_out(self):
-        self.assertEqual(scrub('addr VN-700000 ok'), 'addr [address] ok')
-        self.assertEqual(scrub('addr VN-100000 ok'), 'addr [address] ok')
-        self.assertEqual(scrub('addr VN–700000 ok'), 'addr [address] ok')
-        self.assertEqual(scrub('code _VN-700000_ ok'), 'code _[address]_ ok')
-        self.assertEqual(scrub('code éVN-700000 ok'), 'code éVN-700000 ok')
-        self.assertEqual(scrub('code VN-700000٢ ok'), 'code VN-700000٢ ok')
-        self.assertEqual(scrub('code vn-700000 ok'), 'code vn-700000 ok')
+        self.assertEqual(scrub('addr VN-71016 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr VN-70000 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr VN–71016 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('code _VN-71016_ ok'), 'code _[address]_ ok')
+        self.assertEqual(scrub('code éVN-71016 ok'), 'code éVN-71016 ok')
+        self.assertEqual(scrub('code VN-71016٢ ok'), 'code VN-71016٢ ok')
+        self.assertEqual(scrub('code vn-71016 ok'), 'code vn-71016 ok')
         self.assertEqual(scrub('code 700000 ok'), 'code 700000 ok')
-        self.assertEqual(scrub('code VN-70000 ok'), 'code VN-70000 ok')
-        self.assertEqual(scrub('code VN-7000000 ok'), 'code VN-7000000 ok')
-        self.assertEqual(scrub('code VN 700000 ok'), 'code VN 700000 ok')
-        self.assertEqual(scrub('code XVN-700000 ok'), 'code XVN-700000 ok')
-        self.assertEqual(scrub('code VN-700000A ok'), 'code VN-700000A ok')
-        self.assertEqual(scrub('AAAAAAAAAAAAAAAA_VN-700000_BBBBBBBBBBBBBBBB'), '[redacted]')
+        self.assertEqual(scrub('code VN-7101 ok'), 'code VN-7101 ok')
+        self.assertEqual(scrub('code VN-710160 ok'), 'code VN-710160 ok')
+        self.assertEqual(scrub('code VN 71016 ok'), 'code VN 71016 ok')
+        self.assertEqual(scrub('code XVN-71016 ok'), 'code XVN-71016 ok')
+        self.assertEqual(scrub('code VN-71016A ok'), 'code VN-71016A ok')
+        self.assertEqual(scrub('AAAAAAAAAAAAAAAA_VN-71016_BBBBBBBBBBBBBBBB'), '[redacted]')
 
     def test_a_host_glued_to_a_key_like_suffix_goes_whole(self):
         # The key pass must not eat a host's last octet/group together
