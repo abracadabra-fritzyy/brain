@@ -38,6 +38,8 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub('code BN 0101 ok'), 'code BN 0101 ok')
         self.assertEqual(scrub('code BN 010100 ok'), 'code BN 010100 ok')
         self.assertEqual(scrub('code XX 01010 ok'), 'code XX 01010 ok')
+        self.assertEqual(scrub('code SO 12345 ok'), 'code SO 12345 ok')
+        self.assertEqual(scrub('addr SL 12345 ok'), 'addr [address] ok')
         self.assertEqual(scrub('code 01010 ok'), 'code 01010 ok')
         self.assertEqual(scrub('code XBN 01010 ok'), 'code XBN 01010 ok')
         self.assertEqual(scrub('code BN 01010A ok'), 'code BN 01010A ok')

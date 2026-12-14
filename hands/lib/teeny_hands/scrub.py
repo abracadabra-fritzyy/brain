@@ -19,7 +19,7 @@ _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
 #: space and five digits (BN 01010 for Mogadishu, WO 04010); only the
 #: region codes in use match, so a lookalike pair stands. The capitals
 #: name it, so a lowercase lookalike stands.
-_SOMALI_POSTAL = re.compile(r"(?<![^\W_])(?:AW|BK|BN|BR|BY|GA|GE|HI|JD|JH|MU|NU|SA|SD|SH|SL|SO|TO|WO) \d{5}(?![^\W_])")
+_SOMALI_POSTAL = re.compile(r"(?<![^\W_])(?:AW|BK|BN|BR|BY|GA|GE|HI|JD|JH|MU|NU|SA|SD|SH|SL|TO|WO) \d{5}(?![^\W_])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
