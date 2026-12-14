@@ -26,6 +26,30 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("[::ffff:10.0.0.1]:80"), "[[host]]:80")
         self.assertEqual(scrub("plain 192.0.2.1:8080 stays one host"), "plain [host] stays one host")
 
+    def test_the_hong_kong_postcode_is_taken_out(self):
+        self.assertEqual(scrub('addr 999077 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr Hong Kong 999077 ok'), 'addr Hong Kong [address] ok')
+        self.assertEqual(scrub('code é999077 ok'), 'code é999077 ok')
+        self.assertEqual(scrub('code 999077٢ ok'), 'code 999077٢ ok')
+        self.assertEqual(scrub('code _999077_ ok'), 'code _[address]_ ok')
+        self.assertEqual(scrub('code 999078 ok'), 'code 999078 ok')
+        self.assertEqual(scrub('code 99907 ok'), 'code 99907 ok')
+        self.assertEqual(scrub('code 9990777 ok'), 'code 9990777 ok')
+        self.assertEqual(scrub('code X999077 ok'), 'code X999077 ok')
+        self.assertEqual(scrub('code 999077A ok'), 'code 999077A ok')
+        self.assertEqual(scrub('A' * 16 + '_' + '999077' + '_' + 'B' * 16), '[redacted]')
+
+    def test_a_host_glued_to_a_key_like_suffix_goes_whole(self):
+        # The key pass must not eat a host's last octet/group together
+        # with the suffix and leave the rest of the address standing.
+        suffix = "-" + "A" * 32
+        self.assertEqual(scrub("host 192.0.2.1" + suffix + " here"),
+                         "host [host][redacted] here")
+        self.assertEqual(scrub("host 2001:db8:0:0:0:0:2:1" + suffix + " here"),
+                         "host [host][redacted] here")
+        self.assertEqual(scrub("host ::ffff:192.0.2.1" + suffix + " here"),
+                         "host [host][redacted] here")
+
     def test_clock_times_and_scope_separators_survive(self):
         self.assertEqual(scrub("meet at 12:34:56 today"),
                          "meet at 12:34:56 today")
