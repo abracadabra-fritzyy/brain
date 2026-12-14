@@ -18,8 +18,15 @@ _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
 #: A Maltese postcode is an address too: three letters naming
 #: the locality, a space and four digits narrowing it to a
 #: street (VLT 1117 for Valletta, MSD 2080 for Msida). The
-#: capitals and space name it, so a lowercase lookalike stands.
-_MALTESE_POSTAL = re.compile(r"(?<![^\W_])[A-Z]{3} \d{4}(?![^\W_])")
+#: trigram must be one of MaltaPost's assigned locality codes:
+#: any three capitals (THE 2024, USD 1000) is ordinary text,
+#: and a lowercase lookalike stands.
+_MALTESE_POSTAL = re.compile(
+    r"(?<![^\W_])(?:ATD|BBG|BKR|BML|BRG|BZN|FGR|FNT|FRN|GDJ|GHR|GZR|"
+    r"HMR|IKL|ISL|KCM|KKR|LJA|LQA|MDN|MGR|MLH|MQB|MSD|MST|MTL|NXR|"
+    r"PBK|PLA|PTA|QLA|QRM|RBT|SFI|SGN|SGW|SLC|SLM|SLZ|SNT|SPB|STJ|"
+    r"SVR|SWQ|TXB|VCT|VLT|XBX|XJR|XWK|XRA|ZBB|ZBG|ZBR|ZRQ|ZTN)"
+    r" \d{4}(?![^\W_])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.

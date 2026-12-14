@@ -39,6 +39,10 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub('code VLT1117 ok'), 'code VLT1117 ok')
         self.assertEqual(scrub('code XVLT 1117 ok'), 'code XVLT 1117 ok')
         self.assertEqual(scrub('code VLT 1117A ok'), 'code VLT 1117A ok')
+        self.assertEqual(scrub('addr BKR 1234 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr MSD 2080 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('THE 2024 report is out'), 'THE 2024 report is out')
+        self.assertEqual(scrub('paid USD 1000 today'), 'paid USD 1000 today')
 
     def test_a_host_glued_to_a_key_like_suffix_goes_whole(self):
         # The key pass must not eat a host's last octet/group together
