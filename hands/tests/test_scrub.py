@@ -29,6 +29,7 @@ class ScrubTest(unittest.TestCase):
     def test_po_box_is_taken_out(self):
         self.assertEqual(scrub('addr PO Box 487 ok'), 'addr [address] ok')
         self.assertEqual(scrub('addr P.O. Box 12345 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr P.O.Box 12345 ok'), 'addr [address] ok')
         self.assertEqual(scrub('addr po box 487 ok'), 'addr [address] ok')
         self.assertEqual(scrub('addr PO Box 11-3132 ok'), 'addr [address] ok')
         self.assertEqual(scrub('code éPO Box 487 ok'), 'code éPO Box 487 ok')

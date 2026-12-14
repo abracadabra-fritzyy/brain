@@ -18,7 +18,7 @@ _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
 #: A PO Box number is an address too: the label PO Box (or
 #: P.O. Box) before the box number (PO Box 487). The label
 #: names it, so a bare box number stands.
-_PO_BOX = re.compile(r"(?<![^\W_])(?:P\.O\.|PO) Box [0-9]{1,6}(?:-[0-9]{1,4})?(?![^\W_])", re.IGNORECASE)
+_PO_BOX = re.compile(r"(?<![^\W_])(?:P\.O\. ?|PO )Box [0-9]{1,6}(?:-[0-9]{1,4})?(?![^\W_])", re.IGNORECASE)
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
