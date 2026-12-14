@@ -15,6 +15,11 @@ _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: but every other scrub consumer (moltbook material, bin/health) left
 #: them standing.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A Montserrat postal code is an address too: MSR and four
+#: digits in the range 1110 to 1350, spaced or run together
+#: (MSR 1110, MSR1350). The exact range names it, so a code
+#: outside it or a lowercase lookalike stands.
+_MONTSERRAT_POSTAL = re.compile(r"(?<![^\W_])MSR ?(?:11[1-9]\d|12\d{2}|13[0-4]\d|1350)(?![^\W_])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
@@ -39,4 +44,5 @@ def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = _IPV6.sub("[host]", line)
     line = _HOST.sub("[host]", line)
     line = _KEYISH.sub("[redacted]", line)
+    line = _MONTSERRAT_POSTAL.sub("[address]", line)
     return line if len(line) <= max_chars else line[:max_chars].rstrip() + "..."
