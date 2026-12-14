@@ -26,6 +26,23 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("[::ffff:10.0.0.1]:80"), "[[host]]:80")
         self.assertEqual(scrub("plain 192.0.2.1:8080 stays one host"), "plain [host] stays one host")
 
+    def test_a_north_macedonian_postal_code_is_taken_out(self):
+        self.assertEqual(scrub("addr MK-1000 ok"), "addr [address] ok")
+        self.assertEqual(scrub("addr MK\u20131000 ok"), "addr [address] ok")
+        self.assertEqual(scrub("addr MK\u20101000 ok"), "addr [address] ok")
+        self.assertEqual(scrub("addr MK\u22121000 ok"), "addr [address] ok")
+        self.assertEqual(scrub("addr MK\uff0d1000 ok"), "addr [address] ok")
+        self.assertEqual(scrub("code \u00e9MK-1000 ok"), "code \u00e9MK-1000 ok")
+        self.assertEqual(scrub("code MK-1000\u0662 ok"), "code MK-1000\u0662 ok")
+        self.assertEqual(scrub("code _MK-1000_ ok"), "code _[address]_ ok")
+        self.assertEqual(scrub("A" * 16 + "_MK-1000_" + "B" * 16), "[redacted]")
+        self.assertEqual(scrub("addr MK-7000 ok"), "addr [address] ok")
+        self.assertEqual(scrub("addr mk-1000 ok"), "addr mk-1000 ok")
+        self.assertEqual(scrub("code 1000 ok"), "code 1000 ok")
+        self.assertEqual(scrub("code MK-100 ok"), "code MK-100 ok")
+        self.assertEqual(scrub("code MK-10000 ok"), "code MK-10000 ok")
+        self.assertEqual(scrub("code MK1000 ok"), "code MK1000 ok")
+        self.assertEqual(scrub("code XMK-1000 ok"), "code XMK-1000 ok")
     def test_clock_times_and_scope_separators_survive(self):
         self.assertEqual(scrub("meet at 12:34:56 today"),
                          "meet at 12:34:56 today")
