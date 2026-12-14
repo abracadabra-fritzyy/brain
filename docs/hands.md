@@ -4308,6 +4308,18 @@ and non-negative prices in a sane OHLC range. Every refusal raises
 `HandError` and stores nothing: the previously stored window is kept,
 never replaced by a bad answer.
 
+## `scrub`: one line safe to publish
+
+`teeny_hands/scrub.py` takes addresses and key-like strings out of a line
+before it is published, replacing them with `[address]` / `[redacted]`.
+Austrian postal codes are recognised in the prefixed forms `AT-1010` and
+`A-1010` (the `AT` prefix or the single-letter UPU prefix `A`, a dash --
+Unicode dash variants accepted as the separator -- plus four digits) and
+replaced with `[address]`. A bare number, a lowercase, short, long or
+unhyphenated lookalike, or a code glued to a Unicode alphanumeric
+neighbour stands; an underscore-wrapped code is still taken out, and a
+long key-like token containing the code is redacted whole.
+
 ## Rules the tests pin
 
 1. The gap and the posting lock: a lock plus a transaction, with the gap
