@@ -4308,6 +4308,17 @@ and non-negative prices in a sane OHLC range. Every refusal raises
 `HandError` and stores nothing: the previously stored window is kept,
 never replaced by a bad answer.
 
+## `scrub`: one line safe to publish
+
+`teeny_hands/scrub.py` takes addresses and key-like strings out of a line
+before it is published, replacing them with `[address]` / `[redacted]`.
+Cuban postal codes are recognised as the capital letters `CP` before five
+digits (the first non-zero), with or without one space -- `CP 10600`,
+`CP10400`, `CP 90100` -- and replaced with `[address]`. The capitals name
+it, so a lowercase `cp`, a hyphenated `CP-10600`, a bare number, a short,
+long or zero-led lookalike, or a code glued to a Unicode alphanumeric
+neighbour stands; an underscore-wrapped code is still taken out.
+
 ## Rules the tests pin
 
 1. The gap and the posting lock: a lock plus a transaction, with the gap
