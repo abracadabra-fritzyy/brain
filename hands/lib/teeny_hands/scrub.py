@@ -22,10 +22,12 @@ _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
 #: any three capitals (THE 2024, USD 1000) is ordinary text,
 #: and a lowercase lookalike stands.
 _MALTESE_POSTAL = re.compile(
-    r"(?<![^\W_])(?:ATD|BBG|BKR|BML|BRG|BZN|FGR|FNT|FRN|GDJ|GHR|GZR|"
-    r"HMR|IKL|ISL|KCM|KKR|LJA|LQA|MDN|MGR|MLH|MQB|MSD|MST|MTL|NXR|"
-    r"PBK|PLA|PTA|QLA|QRM|RBT|SFI|SGN|SGW|SLC|SLM|SLZ|SNT|SPB|STJ|"
-    r"SVR|SWQ|TXB|VCT|VLT|XBX|XJR|XWK|XRA|ZBB|ZBG|ZBR|ZRQ|ZTN)"
+    r"(?<![^\W_])(?:ATD|BBG|BKR|BML|BRG|BZN|DGL|FGR|FNT|FRN|GDJ|GHR|"
+    r"GRB|GSM|GSR|GXQ|GZR|HMR|IKL|ISL|KCM|KKP|KKR|LJA|"
+    r"LQA|MDN|MFN|MGR|MLH|MQB|MRS|MSD|MSK|MST|MTF|MTL|"
+    r"MXK|MXR|NDR|NXR|PBK|PLA|PTA|QLA|QRD|QRM|RBT|SFI|"
+    r"SGN|SGW|SLC|SLM|SLZ|SNT|SPB|STJ|SVR|SWQ|TXB|TXN|"
+    r"VCT|VLT|XBX|XJR|XRA|XWK|ZBB|ZBG|ZBR|ZRQ|ZTN)"
     r" \d{4}(?![^\W_])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
