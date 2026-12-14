@@ -73,5 +73,27 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("key sk-\u200babcdefghij ok"),
                          "key [redacted] ok")
 
+    def test_format_characters_do_not_expose_or_split_redactions(self):
+        # A format character after a complete value is its boundary:
+        # removing it must not glue the value onto the next word
+        # character and leave it standing.
+        self.assertEqual(scrub("addr GW-1000\u200bX ok"),
+                         "addr [address] X ok")
+        self.assertEqual(scrub("host 192.0.2.1\u200bX ok"),
+                         "host [host] X ok")
+        self.assertEqual(scrub("mail jane@example.com\u200b1 ok"),
+                         "mail [address] 1 ok")
+        self.assertEqual(scrub("host 192.0.2.\u200b1\u200bX ok"),
+                         "host [host] X ok")
+        # Format characters beyond U+200B-U+200D/U+FEFF split a
+        # postal code the same way.
+        for split in ("\u180e", "\u200e", "\u202e", "\u2060"):
+            self.assertEqual(scrub("addr GW" + split + "-1000 ok"),
+                             "addr [address] ok")
+        # Joiners in text that needs no redaction are preserved.
+        self.assertEqual(scrub("word a\u200db c\u200cd ok"),
+                         "word a\u200db c\u200cd ok")
+
+
 if __name__ == "__main__":
     unittest.main()
