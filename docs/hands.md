@@ -4312,9 +4312,10 @@ never replaced by a bad answer.
 
 `teeny_hands/scrub.py` takes addresses and key-like strings out of a line
 before it is published, replacing them with `[address]` / `[redacted]`.
-Cuban postal codes are recognised as the capital letters `CP` before five
-digits (the first non-zero), with or without one space -- `CP 10600`,
-`CP10400`, `CP 90100` -- and replaced with `[address]`. The capitals name
+Cuban postal codes are recognised as the capital letters `CP` (also
+written `C.P.` or `CP:`) before five digits (the first non-zero), with
+or without one space -- `CP 10600`, `CP10400`, `C.P. 10600`,
+`CP: 90100` -- and replaced with `[address]`. The capitals name
 it, so a lowercase `cp`, a hyphenated `CP-10600`, a bare number, a short,
 long or zero-led lookalike, or a code glued to a Unicode alphanumeric
 neighbour stands; an underscore-wrapped code is still taken out.
