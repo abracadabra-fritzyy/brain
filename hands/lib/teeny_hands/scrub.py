@@ -19,7 +19,12 @@ _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
 #: written with its country prefix for mail from abroad (GW-1000). The
 #: prefix and capitals name it, so a bare number or a
 #: lowercase lookalike stands.
-_GUINEA_BISSAU_POSTAL = re.compile(r"(?<![^\W_])GW[-\u2010\u2011\u2012\u2013\u2014\u2212\uff0d]\d{4}(?![^\W_])")
+_GUINEA_BISSAU_POSTAL = re.compile(r"(?<![^\W_])GW[- \u00ad\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d]\d{4}(?![^\W_])")
+#: Zero-width/format characters render as nothing, so a code split
+#: by one (a zero-width space before the dash) reads as the plain
+#: prefixed code; they are stripped before the postal pass so the
+#: split cannot hide it.
+_ZERO_WIDTH = re.compile(r"[\u200b-\u200d\ufeff]")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
@@ -44,5 +49,6 @@ def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = _IPV6.sub("[host]", line)
     line = _HOST.sub("[host]", line)
     line = _KEYISH.sub("[redacted]", line)
+    line = _ZERO_WIDTH.sub("", line)
     line = _GUINEA_BISSAU_POSTAL.sub("[address]", line)
     return line if len(line) <= max_chars else line[:max_chars].rstrip() + "..."
