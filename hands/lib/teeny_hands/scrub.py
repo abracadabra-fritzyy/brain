@@ -15,6 +15,11 @@ _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: but every other scrub consumer (moltbook material, bin/health) left
 #: them standing.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A Albanian postal code is an address too: four digits, written with
+#: its country prefix for mail from abroad (AL-1001, AL-1010). The
+#: prefix and capitals name it, so a bare four-digit number or a
+#: lowercase lookalike stands.
+_ALBANIAN_POSTAL = re.compile(r"(?<![^\W_])AL[-\u2010\u2011\u2012\u2013\u2014\u2212\uff0d]\d{4}(?![^\W_])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
@@ -35,6 +40,8 @@ def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = " ".join(str(text).split())
     line = _URL.sub("[url]", line)
     line = _EMAIL.sub("[address]", line)
+    line = _KEYISH.sub("[redacted]", line)
+    line = _ALBANIAN_POSTAL.sub("[address]", line)
     line = _IPV6_QUAD.sub("[host]", line)
     line = _IPV6.sub("[host]", line)
     line = _HOST.sub("[host]", line)
