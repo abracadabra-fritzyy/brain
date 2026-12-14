@@ -26,6 +26,34 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("[::ffff:10.0.0.1]:80"), "[[host]]:80")
         self.assertEqual(scrub("plain 192.0.2.1:8080 stays one host"), "plain [host] stays one host")
 
+    def test_a_reunion_postal_code_is_taken_out(self):
+        self.assertEqual(scrub('addr RE-97400 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr RE-97410 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr RE–97400 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('code _RE-97400_ ok'), 'code _[address]_ ok')
+        self.assertEqual(scrub('code éRE-97400 ok'), 'code éRE-97400 ok')
+        self.assertEqual(scrub('code RE-97400٢ ok'), 'code RE-97400٢ ok')
+        self.assertEqual(scrub('code re-97400 ok'), 'code re-97400 ok')
+        self.assertEqual(scrub('code 97400 ok'), 'code 97400 ok')
+        self.assertEqual(scrub('code RE-9740 ok'), 'code RE-9740 ok')
+        self.assertEqual(scrub('code RE-974000 ok'), 'code RE-974000 ok')
+        self.assertEqual(scrub('code RE 97400 ok'), 'code RE 97400 ok')
+        self.assertEqual(scrub('code XRE-97400 ok'), 'code XRE-97400 ok')
+        self.assertEqual(scrub('code RE-97400A ok'), 'code RE-97400A ok')
+        self.assertEqual(scrub('code RE-97300 ok'), 'code RE-97300 ok')
+        self.assertEqual(scrub('AAAAAAAAAAAAAAAA_RE-97400_BBBBBBBBBBBBBBBB'), '[redacted]')
+
+    def test_a_host_glued_to_a_key_like_suffix_goes_whole(self):
+        # The key pass must not eat a host's last octet/group together
+        # with the suffix and leave the rest of the address standing.
+        suffix = "-" + "A" * 32
+        self.assertEqual(scrub("host 192.0.2.1" + suffix + " here"),
+                         "host [host][redacted] here")
+        self.assertEqual(scrub("host 2001:db8:0:0:0:0:2:1" + suffix + " here"),
+                         "host [host][redacted] here")
+        self.assertEqual(scrub("host ::ffff:192.0.2.1" + suffix + " here"),
+                         "host [host][redacted] here")
+
     def test_clock_times_and_scope_separators_survive(self):
         self.assertEqual(scrub("meet at 12:34:56 today"),
                          "meet at 12:34:56 today")
