@@ -37,7 +37,14 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub('code 97600 ok'), 'code 97600 ok')
         self.assertEqual(scrub('code YT-9760 ok'), 'code YT-9760 ok')
         self.assertEqual(scrub('code YT-976000 ok'), 'code YT-976000 ok')
-        self.assertEqual(scrub('code YT 97600 ok'), 'code YT 97600 ok')
+        self.assertEqual(scrub('code YT 97600 ok'), 'code [address] ok')
+        self.assertEqual(scrub('addr YT\u201597600 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr YT\ufe6397600 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr YT\ufe5897600 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr YT\u00ad97600 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr YT\u200b-97600 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr YT-\u200b97600 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr YT-９７６００ ok'), 'addr [address] ok')
         self.assertEqual(scrub('code XYT-97600 ok'), 'code XYT-97600 ok')
         self.assertEqual(scrub('code YT-97600A ok'), 'code YT-97600A ok')
         self.assertEqual(scrub('code YT-97500 ok'), 'code YT-97500 ok')
@@ -59,6 +66,14 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+
+    def test_zero_width_characters_do_not_split_redactions(self):
+        self.assertEqual(scrub("mail jane\u200b.doe@example.com ok"),
+                         "mail [address] ok")
+        self.assertEqual(scrub("see ht\u200btps://example.com/x ok"),
+                         "see [url] ok")
+        self.assertEqual(scrub("key sk-\u200babcdefghij ok"),
+                         "key [redacted] ok")
 
 if __name__ == "__main__":
     unittest.main()
