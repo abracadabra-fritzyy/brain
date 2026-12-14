@@ -26,6 +26,16 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("[::ffff:10.0.0.1]:80"), "[[host]]:80")
         self.assertEqual(scrub("plain 192.0.2.1:8080 stays one host"), "plain [host] stays one host")
 
+    def test_a_latvian_postal_code_is_taken_out(self):
+        self.assertEqual(scrub("addr LV-1001 ok"), "addr [address] ok")
+        self.assertEqual(scrub("addr LV-3401 ok"), "addr [address] ok")
+        self.assertEqual(scrub("addr lv-1001 ok"), "addr lv-1001 ok")
+        self.assertEqual(scrub("code 1001 ok"), "code 1001 ok")
+        self.assertEqual(scrub("code LV-100 ok"), "code LV-100 ok")
+        self.assertEqual(scrub("code LV-10010 ok"), "code LV-10010 ok")
+        self.assertEqual(scrub("code LV1001 ok"), "code LV1001 ok")
+        self.assertEqual(scrub("code XLV-1001 ok"), "code XLV-1001 ok")
+
     def test_clock_times_and_scope_separators_survive(self):
         self.assertEqual(scrub("meet at 12:34:56 today"),
                          "meet at 12:34:56 today")
