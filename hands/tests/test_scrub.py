@@ -26,6 +26,33 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("[::ffff:10.0.0.1]:80"), "[[host]]:80")
         self.assertEqual(scrub("plain 192.0.2.1:8080 stays one host"), "plain [host] stays one host")
 
+    def test_a_peruvian_postal_postal_code_is_taken_out(self):
+        self.assertEqual(scrub('addr PE-15001 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr PE-04001 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('addr PE–15001 ok'), 'addr [address] ok')
+        self.assertEqual(scrub('code _PE-15001_ ok'), 'code _[address]_ ok')
+        self.assertEqual(scrub('code éPE-15001 ok'), 'code éPE-15001 ok')
+        self.assertEqual(scrub('code PE-15001٢ ok'), 'code PE-15001٢ ok')
+        self.assertEqual(scrub('code pe-15001 ok'), 'code pe-15001 ok')
+        self.assertEqual(scrub('code 15001 ok'), 'code 15001 ok')
+        self.assertEqual(scrub('code PE-1500 ok'), 'code PE-1500 ok')
+        self.assertEqual(scrub('code PE-150010 ok'), 'code PE-150010 ok')
+        self.assertEqual(scrub('code PE 15001 ok'), 'code PE 15001 ok')
+        self.assertEqual(scrub('code XPE-15001 ok'), 'code XPE-15001 ok')
+        self.assertEqual(scrub('code PE-15001A ok'), 'code PE-15001A ok')
+        self.assertEqual(scrub('AAAAAAAAAAAAAAAA_PE-15001_BBBBBBBBBBBBBBBB'), '[redacted]')
+
+    def test_a_host_glued_to_a_key_like_suffix_goes_whole(self):
+        # The key pass must not eat a host's last octet/group together
+        # with the suffix and leave the rest of the address standing.
+        suffix = "-" + "A" * 32
+        self.assertEqual(scrub("host 192.0.2.1" + suffix + " here"),
+                         "host [host][redacted] here")
+        self.assertEqual(scrub("host 2001:db8:0:0:0:0:2:1" + suffix + " here"),
+                         "host [host][redacted] here")
+        self.assertEqual(scrub("host ::ffff:192.0.2.1" + suffix + " here"),
+                         "host [host][redacted] here")
+
     def test_clock_times_and_scope_separators_survive(self):
         self.assertEqual(scrub("meet at 12:34:56 today"),
                          "meet at 12:34:56 today")
