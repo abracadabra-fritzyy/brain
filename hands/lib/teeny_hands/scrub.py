@@ -19,7 +19,7 @@ _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
 #: 16-symbol alphabet pinpointing a 4m cell (39J49LL8T4, also
 #: grouped 39J 49L L8T4). The restricted alphabet names it, so
 #: a token with other letters or 0/1 stands.
-_INDIAN_DIGIPIN = re.compile(r"(?<![^\W_])(?:[2-9CFJKLMPT]{3} [2-9CFJKLMPT]{3} [2-9CFJKLMPT]{4}|[2-9CFJKLMPT]{10})(?![^\W_])")
+_INDIAN_DIGIPIN = re.compile(r"(?<![^\W_])(?=[2-9CFJKLMPT ]*[CFJKLMPT])(?:[2-9CFJKLMPT]{3} [2-9CFJKLMPT]{3} [2-9CFJKLMPT]{4}|[2-9CFJKLMPT]{10})(?![^\W_])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
