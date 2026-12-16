@@ -47,6 +47,34 @@ export function recordAmount(record: LedgerRecord): bigint {
   return /^\s*\d+\s*$/.test(record.amountRaw) ? BigInt(record.amountRaw.trim()) : (1n << 128n) - 1n;
 }
 
+const STATUSES: readonly string[] = ["pending", "broadcast", "in_doubt", "refused"];
+const KINDS: readonly string[] = ["transfer", "program", "swap", "bridge", "dapp"];
+
+/**
+ * Whether a stored value has the shape every writer here writes. The caps read
+ * these fields by comparison -- a record missing `createdAtMs` falls out of
+ * every rolling window, one with a mistyped `kind` or `accountIndex` is not
+ * the transfer the cap counts -- so a damaged record read as history would let
+ * a cap forget what was spent, the same reason a missing records list throws.
+ * Unknown extra fields are kept: a newer writer may add one.
+ */
+function isLedgerRecord(r: unknown): r is LedgerRecord {
+  if (typeof r !== "object" || r === null || Array.isArray(r)) return false;
+  const o = r as Record<string, unknown>;
+  const str = (k: string) => typeof o[k] === "string";
+  const optStr = (k: string) => o[k] === undefined || str(k);
+  const ms = (k: string) => typeof o[k] === "number" && Number.isFinite(o[k]);
+  return (
+    ["id", "quoteId", "origin", "originClass", "chain", "assetSymbol", "toAddress", "amountRaw"].every(str) &&
+    ms("createdAtMs") && ms("updatedAtMs") &&
+    typeof o.policyApplied === "boolean" &&
+    STATUSES.includes(o.status as string) &&
+    (o.kind === undefined || KINDS.includes(o.kind as string)) &&
+    (o.accountIndex === undefined || (Number.isInteger(o.accountIndex) && (o.accountIndex as number) >= 0)) &&
+    ["evmNetwork", "tokenAddress", "transactionHash", "error"].every(optStr)
+  );
+}
+
 export class SpendLedger {
   private readonly file: string;
 
@@ -58,7 +86,10 @@ export class SpendLedger {
     const doc = readJsonFile<{ records?: unknown }>(this.file);
     if (!doc) return [];
     if (!Array.isArray(doc.records)) throw new Error("spend-ledger.json has no records list; restore it before the wallet can spend");
-    return doc.records as LedgerRecord[];
+    if (!doc.records.every(isLedgerRecord)) {
+      throw new Error("spend-ledger.json holds a record that is not a ledger record; restore it before the wallet can spend");
+    }
+    return doc.records;
   }
 
   /** The newest LIMIT records, newest first. */

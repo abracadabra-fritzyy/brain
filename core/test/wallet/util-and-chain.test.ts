@@ -33,6 +33,35 @@ describe("readJsonFile and the ledger readers", () => {
     await expect(ledger.reserve(() => { throw new Error("must not decide"); })).rejects.toThrow(/no records list/);
     expect(readFileSync(file, "utf8")).toBe("{}");
   });
+
+  it("will not read a ledger whose records are not ledger records, and leaves the file alone", () => {
+    const dir = tmp();
+    const file = join(dir, "spend-ledger.json");
+    const now = Date.now();
+    const good = {
+      id: "r1", quoteId: "q1", createdAtMs: now, updatedAtMs: now, origin: "interactive", originClass: "rpc",
+      policyApplied: true, chain: "base", assetSymbol: "USDC", toAddress: "0xabc", amountRaw: "900", status: "broadcast",
+    };
+    writeFileSync(file, JSON.stringify({ records: [good] }));
+    expect(new SpendLedger(dir).records()).toEqual([good]);
+    // Each of these used to be read as history the caps then could not see: a
+    // missing createdAtMs falls out of the rolling window, a mistyped kind or
+    // accountIndex is not the transfer the cap counts, a null crashes the sum.
+    const damaged: unknown[] = [
+      { ...good, createdAtMs: undefined },
+      { ...good, policyApplied: "yes" },
+      { ...good, kind: "Transfer" },
+      { ...good, accountIndex: "0" },
+      { ...good, status: "sent" },
+      null,
+    ];
+    for (const record of damaged) {
+      const text = JSON.stringify({ records: [record] });
+      writeFileSync(file, text);
+      expect(() => new SpendLedger(dir).records()).toThrow(/not a ledger record/);
+      expect(readFileSync(file, "utf8")).toBe(text);
+    }
+  });
 });
 
 describe("writeFileAtomic", () => {
