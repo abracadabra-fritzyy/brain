@@ -62,5 +62,18 @@ class Abbreviations(unittest.TestCase):
                          "So did I.")
 
 
+    def test_name_suffix_jr_sr_ends_the_sentence(self):
+        # CodeRabbit: Jr./Sr. are suffixes, not titles before a name.
+        self.assertEqual(
+            clean.first_sentence(
+                "I spoke to Martin Luther King Jr. He left."),
+            "I spoke to Martin Luther King Jr.")
+        self.assertEqual(
+            clean.first_sentence("I spoke to John Smith Sr. He left."),
+            "I spoke to John Smith Sr.")
+        self.assertEqual(clean.first_sentence("Dr. Smith went home. He slept."),
+                         "Dr. Smith went home.")
+
+
 if __name__ == "__main__":
     unittest.main()

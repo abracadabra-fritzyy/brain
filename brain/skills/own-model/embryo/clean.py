@@ -49,7 +49,11 @@ def first_line(text: str) -> str:
 #: Abbreviations whose full stop does not end a sentence: titles before
 #: a name, and the Latin pair before what they introduce.
 _NOT_A_SENTENCE_END = re.compile(
-    r"\b(?:dr|mr|mrs|ms|prof|sr|jr|st|e\.g|i\.e)\.$", re.IGNORECASE)
+    r"\b(?:dr|mr|mrs|ms|prof|st|e\.g|i\.e)\.$", re.IGNORECASE)
+#: Name suffixes ("Martin Luther King Jr. He left."): unlike titles
+#: before a name, Jr./Sr. usually end the name, so they continue the
+#: sentence only when a capitalised name follows, like an initial.
+_SUFFIX_END = re.compile(r"\b(?:jr|sr)\.$", re.IGNORECASE)
 #: A capital initial before a name ("J. R. Smith", "I met J. Smith"): the
 #: stop is not a sentence end only when a capitalised name follows, not
 #: when an ordinary sentence follows a pronoun or label ("So did I.
@@ -64,7 +68,7 @@ def _continues_sentence(part: str, following: str) -> bool:
     part = part.strip()
     if _NOT_A_SENTENCE_END.search(part):
         return True
-    if not _INITIAL_END.search(part):
+    if not (_INITIAL_END.search(part) or _SUFFIX_END.search(part)):
         return False
     words = following.strip().split()
     if not words:
