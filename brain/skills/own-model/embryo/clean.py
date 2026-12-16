@@ -46,10 +46,23 @@ def first_line(text: str) -> str:
     return text.split("\n", 1)[0].strip()
 
 
+#: Abbreviations whose full stop does not end a sentence: titles and
+#: initials before a name, and the Latin pair before what they introduce.
+_NOT_A_SENTENCE_END = re.compile(
+    r"(?:\b(?:dr|mr|mrs|ms|prof|sr|jr|st|e\.g|i\.e)\.|\b(?-i:[A-Z])\.)$",
+    re.IGNORECASE)
+
+
 def sentences(text: str, n: int) -> str:
     """The first N sentences of the first line."""
     parts = re.findall(r".+?(?:[.!?]+(?=\s|$)|$)", first_line(text))
-    return " ".join(p.strip() for p in parts[:n] if p.strip())
+    merged: list[str] = []
+    for part in parts:
+        if merged and _NOT_A_SENTENCE_END.search(merged[-1].strip()):
+            merged[-1] = f"{merged[-1].strip()} {part.strip()}"
+        else:
+            merged.append(part)
+    return " ".join(p.strip() for p in merged[:n] if p.strip())
 
 
 def first_sentence(text: str) -> str:

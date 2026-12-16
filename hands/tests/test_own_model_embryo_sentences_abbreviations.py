@@ -1,0 +1,38 @@
+"""Embryo sentence cutting: an abbreviation's full stop is not a sentence end."""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+EMBRYO = REPO / "brain" / "skills" / "own-model" / "embryo"
+sys.path.insert(0, str(EMBRYO))
+
+import clean  # noqa: E402
+
+
+class Abbreviations(unittest.TestCase):
+    def test_a_title_is_not_a_sentence(self):
+        self.assertEqual(clean.first_sentence("Dr. Smith went home. He slept."),
+                         "Dr. Smith went home.")
+        self.assertEqual(clean.sentences("Mr. Jones met Mrs. Lee. They talked. Later.", 2),
+                         "Mr. Jones met Mrs. Lee. They talked.")
+
+    def test_an_initial_and_the_latin_pair_are_not_sentences(self):
+        self.assertEqual(clean.first_sentence("J. R. Smith went home. He slept."),
+                         "J. R. Smith went home.")
+        self.assertEqual(clean.first_sentence("Use a small one, e.g. this. Then that."),
+                         "Use a small one, e.g. this.")
+
+    def test_ordinary_sentence_ends_still_cut(self):
+        text = "two days ago, it died on its own. i just wanted to watch. then the funeral home came."
+        self.assertEqual(clean.first_sentence(text), "two days ago, it died on its own.")
+        self.assertEqual(clean.sentences(text, 2),
+                         "two days ago, it died on its own. i just wanted to watch.")
+        self.assertEqual(clean.first_sentence("It was plan a. Then we left."), "It was plan a.")
+
+
+if __name__ == "__main__":
+    unittest.main()
