@@ -12,7 +12,7 @@ export const DEFAULT_AGENT_TIMEOUT_SECS = 120;
 export interface ModelRegistryEntry {
   id: string;
   provider: string;
-  context_window: number;
+  context_window?: number;
   [key: string]: unknown;
 }
 
@@ -90,15 +90,30 @@ export class SettingsStore {
             : {}),
         },
         models: stringRecord(root.models),
+        // An entry with an id and provider but no usable context window is
+        // kept, windowless: main.ts already publishes such a model with an
+        // undefined window (the Gateway's default budget), while dropping
+        // the entry here would make the next unrelated save() write the
+        // filtered snapshot back and durably delete a registration that
+        // was usable before this read. Only an entry with no id/provider
+        // at all is unusable and dropped.
         modelRegistry: Array.isArray(root.modelRegistry)
-          ? root.modelRegistry.filter(
-              (entry): entry is ModelRegistryEntry =>
-                isRecord(entry) &&
-                typeof entry.id === "string" &&
-                typeof entry.provider === "string" &&
-                typeof entry.context_window === "number" &&
-                Number.isFinite(entry.context_window),
-            )
+          ? root.modelRegistry.flatMap((entry): ModelRegistryEntry[] => {
+              if (!isRecord(entry) || typeof entry.id !== "string" || typeof entry.provider !== "string") {
+                return [];
+              }
+              const { context_window, ...rest } = entry;
+              return [
+                {
+                  ...rest,
+                  id: entry.id,
+                  provider: entry.provider,
+                  ...(typeof context_window === "number" && Number.isFinite(context_window)
+                    ? { context_window }
+                    : {}),
+                },
+              ];
+            })
           : [],
         credentials: credentialRecord(root.credentials),
       };

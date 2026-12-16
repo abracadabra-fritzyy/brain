@@ -39,6 +39,8 @@ describe("core settings file shapes", () => {
       modelRegistry: [
         { id: "m1", provider: "local-openai", context_window: 8192 },
         { id: "m2", provider: "local-openai", context_window: "wide" },
+        { id: "m3", provider: "local-openai" },
+        { provider: "local-openai", context_window: 4096 },
       ],
       credentials: {
         kept: { tokenSealed: "sealed-value", active: true },
@@ -47,7 +49,13 @@ describe("core settings file shapes", () => {
     });
     expect(store.agentTimeoutSecs).toBe(300);
     expect(store.snapshot.models).toEqual({ default_model: "some-model" });
-    expect(store.snapshot.modelRegistry.map((m) => m.id)).toEqual(["m1"]);
+    // m2/m3 keep their registration, windowless (the Gateway default
+    // budget applies); only the id-less entry is dropped. Dropping m2/m3
+    // here would let the next unrelated save() durably delete them.
+    expect(store.snapshot.modelRegistry.map((m) => m.id)).toEqual(["m1", "m2", "m3"]);
+    expect(store.snapshot.modelRegistry[0]?.context_window).toBe(8192);
+    expect(store.snapshot.modelRegistry[1]?.context_window).toBeUndefined();
+    expect(store.snapshot.modelRegistry[2]?.context_window).toBeUndefined();
     expect(Object.keys(store.snapshot.credentials)).toEqual(["kept"]);
   });
 });
