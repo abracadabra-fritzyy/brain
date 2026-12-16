@@ -24,6 +24,25 @@ export interface StoredSettings {
   credentials: Record<string, { tokenSealed: string; active: boolean }>;
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const stringRecord = (value: unknown): Record<string, string> =>
+  isRecord(value)
+    ? Object.fromEntries(Object.entries(value).filter(([, v]) => typeof v === "string"))
+    : {};
+
+const credentialRecord = (value: unknown): StoredSettings["credentials"] =>
+  isRecord(value)
+    ? Object.fromEntries(
+        Object.entries(value).flatMap(([provider, entry]) =>
+          isRecord(entry) && typeof entry.tokenSealed === "string" && entry.tokenSealed
+            ? [[provider, { tokenSealed: entry.tokenSealed, active: entry.active === true }]]
+            : [],
+        ),
+      )
+    : {};
+
 const EMPTY: StoredSettings = {
   agentTimeoutSecs: DEFAULT_AGENT_TIMEOUT_SECS,
   localAi: { runtimeEnabled: false, optInConfirmed: false, nativeToolCalling: true },
@@ -43,11 +62,45 @@ export class SettingsStore {
 
   private read(): StoredSettings {
     try {
-      const parsed = JSON.parse(readFileSync(this.file, "utf8")) as Partial<StoredSettings>;
+      const parsed: unknown = JSON.parse(readFileSync(this.file, "utf8"));
+      // Valid JSON is not necessarily valid settings: a hand-edited or
+      // half-migrated file can name `models: null` or a string timeout, and
+      // spreading it straight through handed those shapes to readers that
+      // dereference them (`snapshot.models.default_model`,
+      // `snapshot.modelRegistry.filter`, `storeCredential`), crashing boot
+      // instead of falling back. Keep each field only in the shape its type
+      // promises; anything else reads as that field's default, so one bad
+      // field does not discard the sealed credentials beside it.
+      const root = isRecord(parsed) ? parsed : {};
+      const localAi = isRecord(root.localAi) ? root.localAi : {};
       return {
-        ...structuredClone(EMPTY),
-        ...parsed,
-        localAi: { ...EMPTY.localAi, ...parsed.localAi },
+        agentTimeoutSecs:
+          typeof root.agentTimeoutSecs === "number" &&
+          Number.isFinite(root.agentTimeoutSecs) &&
+          root.agentTimeoutSecs > 0
+            ? root.agentTimeoutSecs
+            : EMPTY.agentTimeoutSecs,
+        localAi: {
+          runtimeEnabled: typeof localAi.runtimeEnabled === "boolean" ? localAi.runtimeEnabled : EMPTY.localAi.runtimeEnabled,
+          optInConfirmed: typeof localAi.optInConfirmed === "boolean" ? localAi.optInConfirmed : EMPTY.localAi.optInConfirmed,
+          nativeToolCalling:
+            typeof localAi.nativeToolCalling === "boolean" ? localAi.nativeToolCalling : EMPTY.localAi.nativeToolCalling,
+          ...(typeof localAi.apiKeySealed === "string" && localAi.apiKeySealed
+            ? { apiKeySealed: localAi.apiKeySealed }
+            : {}),
+        },
+        models: stringRecord(root.models),
+        modelRegistry: Array.isArray(root.modelRegistry)
+          ? root.modelRegistry.filter(
+              (entry): entry is ModelRegistryEntry =>
+                isRecord(entry) &&
+                typeof entry.id === "string" &&
+                typeof entry.provider === "string" &&
+                typeof entry.context_window === "number" &&
+                Number.isFinite(entry.context_window),
+            )
+          : [],
+        credentials: credentialRecord(root.credentials),
       };
     } catch {
       return structuredClone(EMPTY);
