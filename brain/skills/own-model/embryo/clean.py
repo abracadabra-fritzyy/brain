@@ -49,7 +49,13 @@ def first_line(text: str) -> str:
 #: Abbreviations whose full stop does not end a sentence: titles before
 #: a name, and the Latin pair before what they introduce.
 _NOT_A_SENTENCE_END = re.compile(
-    r"\b(?:dr|mr|mrs|ms|prof|st|e\.g|i\.e)\.$", re.IGNORECASE)
+    r"\b(?:dr|mr|mrs|ms|prof|e\.g|i\.e)\.$", re.IGNORECASE)
+#: "St." is two abbreviations: a saint before a name ("to St. Louis",
+#: "St. Paul is...") and a street suffix after a street name ("Main
+#: St. My neighbor waved."). Only the saint form continues into a
+#: capitalised name; the street form ends the sentence unless a
+#: lowercase continuation follows ("Main St. and turned left.").
+_ST_END = re.compile(r"\bst\.$", re.IGNORECASE)
 #: Name suffixes ("Martin Luther King Jr. He left."): unlike titles
 #: before a name, Jr./Sr. usually end the name, so they continue the
 #: sentence only when a capitalised name follows, like an initial.
@@ -68,6 +74,19 @@ def _continues_sentence(part: str, following: str) -> bool:
     part = part.strip()
     if _NOT_A_SENTENCE_END.search(part):
         return True
+    if _ST_END.search(part):
+        words = following.strip().split()
+        if not words:
+            return False
+        first = words[0].strip(".,!?;:\"'()[]")
+        before = part[:-3].strip().split()
+        saint = part.endswith("St.") and (
+            not before or before[-1][:1].islower())
+        if not saint:
+            return first[:1].islower()
+        return bool(re.fullmatch(
+            r"[A-Z][a-z]+(?:[A-Z][a-z]+)*(?:-[A-Z][a-z]+(?:[A-Z][a-z]+)*)*",
+            first)) and first not in _SENTENCE_STARTERS
     if not (_INITIAL_END.search(part) or _SUFFIX_END.search(part)):
         return False
     words = following.strip().split()

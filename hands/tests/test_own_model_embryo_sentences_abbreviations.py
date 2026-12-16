@@ -75,5 +75,22 @@ class Abbreviations(unittest.TestCase):
                          "Dr. Smith went home.")
 
 
+    def test_street_st_ends_the_sentence_saint_st_does_not(self):
+        # CodeRabbit: Main St. at a sentence end vs St. Louis.
+        self.assertEqual(
+            clean.first_sentence(
+                "I live on Main St. My neighbor waved."),
+            "I live on Main St.")
+        self.assertEqual(
+            clean.first_sentence(
+                "I moved to St. Louis last year. He left."),
+            "I moved to St. Louis last year.")
+        self.assertEqual(clean.first_sentence("St. Paul is cold. It snows."),
+                         "St. Paul is cold.")
+        self.assertEqual(
+            clean.first_sentence("He lives on 5th St. He left."),
+            "He lives on 5th St.")
+
+
 if __name__ == "__main__":
     unittest.main()
