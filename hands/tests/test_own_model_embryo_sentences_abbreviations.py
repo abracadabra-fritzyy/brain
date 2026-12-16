@@ -44,5 +44,23 @@ class Abbreviations(unittest.TestCase):
                          "I met J. Smith.")
 
 
+    def test_initials_before_internal_capital_and_hyphen_names(self):
+        # CodeRabbit: McDonald/Smith-Jones and punctuated middle
+        # initials stay part of the name, Then still cuts.
+        self.assertEqual(clean.first_sentence("I met J. McDonald. He left."),
+                         "I met J. McDonald.")
+        self.assertEqual(
+            clean.first_sentence("I met J. Smith-Jones. He left."),
+            "I met J. Smith-Jones.")
+        self.assertEqual(
+            clean.first_sentence("J. A. Smith went home. He slept."),
+            "J. A. Smith went home.")
+        self.assertEqual(
+            clean.first_sentence("J. I. Smith went home. He slept."),
+            "J. I. Smith went home.")
+        self.assertEqual(clean.first_sentence("So did I. Then we left."),
+                         "So did I.")
+
+
 if __name__ == "__main__":
     unittest.main()

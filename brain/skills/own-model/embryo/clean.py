@@ -69,9 +69,16 @@ def _continues_sentence(part: str, following: str) -> bool:
     words = following.strip().split()
     if not words:
         return False
+    # A punctuated middle initial ("J. A. Smith", "J. I. Smith") is a
+    # name initial, not the sentence starter "A"/"I" without its stop.
+    if re.fullmatch(r"[A-Z]\.", words[0].strip("\"'()[]")):
+        return True
     first = words[0].strip(".,!?;:\"'()[]")
-    return bool(re.fullmatch(r"[A-Z]\.?|[A-Z][a-z]+", first)) \
-        and first not in _SENTENCE_STARTERS
+    # Capitalised names may carry internal capitals or hyphens
+    # ("J. McDonald", "J. Smith-Jones"), not only one capital + lowercase.
+    return bool(re.fullmatch(
+        r"[A-Z][a-z]+(?:[A-Z][a-z]+)*(?:-[A-Z][a-z]+(?:[A-Z][a-z]+)*)*",
+        first)) and first not in _SENTENCE_STARTERS
 
 
 def sentences(text: str, n: int) -> str:
