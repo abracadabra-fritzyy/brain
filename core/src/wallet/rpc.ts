@@ -34,7 +34,7 @@ export async function jsonRpc<T>(deps: Deps, url: string, method: string, params
     throw new Error(`rpc ${method}: could not reach the node`);
   }
   if (!response.ok) throw new Error(`rpc ${method}: the node answered HTTP ${response.status}`);
-  let body: { result?: T; error?: { code?: unknown } };
+  let body: { result?: T; error?: { code?: unknown }; id?: unknown };
   try {
     let text = await response.text();
     // A u64 past 2^53 would be rounded by JSON.parse: for the named keys keep the digits as a string.
@@ -42,6 +42,17 @@ export async function jsonRpc<T>(deps: Deps, url: string, method: string, params
     body = JSON.parse(text) as typeof body;
   } catch {
     throw new Error(`rpc ${method}: the node sent something that is not JSON`);
+  }
+  // A JSON null (or any non-object) is not an answer envelope: reading
+  // .error off it crashed with a TypeError that named neither the method
+  // nor the node, unlike every other malformed answer above. An envelope
+  // naming a different request id is not this call's answer either; its
+  // result must not be read as ours. A missing id stays tolerated.
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new Error(`rpc ${method}: the node sent no result`);
+  }
+  if ("id" in body && body.id !== 1) {
+    throw new Error(`rpc ${method}: the node answered a different request`);
   }
   if (body.error) {
     const code = body.error.code;
