@@ -34,5 +34,15 @@ class Abbreviations(unittest.TestCase):
         self.assertEqual(clean.first_sentence("It was plan a. Then we left."), "It was plan a.")
 
 
+    def test_a_capital_ending_a_sentence_still_cuts(self):
+        # CodeRabbit: a pronoun or label capital is not a name initial.
+        self.assertEqual(clean.first_sentence("So did I. Then we left."),
+                         "So did I.")
+        self.assertEqual(clean.first_sentence("It was plan A. Then we left."),
+                         "It was plan A.")
+        self.assertEqual(clean.first_sentence("I met J. Smith. He left."),
+                         "I met J. Smith.")
+
+
 if __name__ == "__main__":
     unittest.main()

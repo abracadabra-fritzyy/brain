@@ -46,11 +46,32 @@ def first_line(text: str) -> str:
     return text.split("\n", 1)[0].strip()
 
 
-#: Abbreviations whose full stop does not end a sentence: titles and
-#: initials before a name, and the Latin pair before what they introduce.
+#: Abbreviations whose full stop does not end a sentence: titles before
+#: a name, and the Latin pair before what they introduce.
 _NOT_A_SENTENCE_END = re.compile(
-    r"(?:\b(?:dr|mr|mrs|ms|prof|sr|jr|st|e\.g|i\.e)\.|\b(?-i:[A-Z])\.)$",
-    re.IGNORECASE)
+    r"\b(?:dr|mr|mrs|ms|prof|sr|jr|st|e\.g|i\.e)\.$", re.IGNORECASE)
+#: A capital initial before a name ("J. R. Smith", "I met J. Smith"): the
+#: stop is not a sentence end only when a capitalised name follows, not
+#: when an ordinary sentence follows a pronoun or label ("So did I.
+#: Then ...", "It was plan A. Then ...").
+_INITIAL_END = re.compile(r"\b[A-Z]\.$")
+_SENTENCE_STARTERS = frozenset(
+    "Then He She It They We I You The A An But And So However Now Later "
+    "After Before When While If This That There Here".split())
+
+
+def _continues_sentence(part: str, following: str) -> bool:
+    part = part.strip()
+    if _NOT_A_SENTENCE_END.search(part):
+        return True
+    if not _INITIAL_END.search(part):
+        return False
+    words = following.strip().split()
+    if not words:
+        return False
+    first = words[0].strip(".,!?;:\"'()[]")
+    return bool(re.fullmatch(r"[A-Z]\.?|[A-Z][a-z]+", first)) \
+        and first not in _SENTENCE_STARTERS
 
 
 def sentences(text: str, n: int) -> str:
@@ -58,7 +79,7 @@ def sentences(text: str, n: int) -> str:
     parts = re.findall(r".+?(?:[.!?]+(?=\s|$)|$)", first_line(text))
     merged: list[str] = []
     for part in parts:
-        if merged and _NOT_A_SENTENCE_END.search(merged[-1].strip()):
+        if merged and _continues_sentence(merged[-1], part):
             merged[-1] = f"{merged[-1].strip()} {part.strip()}"
         else:
             merged.append(part)
