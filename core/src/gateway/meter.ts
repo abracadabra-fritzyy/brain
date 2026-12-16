@@ -308,10 +308,12 @@ export function readPriceBook(doc: unknown): PriceBook {
   const models = (doc as { models?: unknown })?.models;
   if (!Array.isArray(models)) return book;
   for (const m of models as Array<Record<string, unknown>>) {
-    if (typeof m.model !== "string" || !Array.isArray(m.providers)) continue;
+    // One malformed row is not the whole book: a null model or provider row is skipped, not thrown on, so the
+    // rates that did publish still price the call (the caller treats a throw as "no book" and retries).
+    if (!m || typeof m !== "object" || typeof m.model !== "string" || !Array.isArray(m.providers)) continue;
     const row: PriceBook[string] = {};
     for (const p of m.providers as Array<Record<string, unknown>>) {
-      if (typeof p.provider === "string" && p.pricing && typeof p.pricing === "object") row[p.provider] = p.pricing as PriceBook[string][string];
+      if (p && typeof p === "object" && typeof p.provider === "string" && p.pricing && typeof p.pricing === "object" && !Array.isArray(p.pricing)) row[p.provider] = p.pricing as PriceBook[string][string];
     }
     book[m.model] = row;
   }

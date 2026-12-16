@@ -112,6 +112,13 @@ describe("billing a Surplus answer", () => {
     expect(listCostMicro(book, { model: "m", status: 200, startMs: 0, endMs: 1, provider: "mistral", promptTokens: 10, outputTokens: 5 })).toBe(20);
   });
 
+  it("skips a malformed model or provider row instead of losing the whole price book", () => {
+    const book = readPriceBook({
+      models: [null, "junk", { model: "m", providers: [null, { provider: "openrouter", pricing: { input: 1, output: 2 } }] }],
+    });
+    expect(listCostMicro(book, { model: "m", status: 200, startMs: 0, endMs: 1, provider: "openrouter", promptTokens: 10, outputTokens: 5 })).toBe(20);
+  });
+
   it("ignores non-finite/negative rates, prototype keys, and invalid token counts in listCostMicro", () => {
     const book = readPriceBook({
       models: [
