@@ -103,6 +103,12 @@ export class SpendLedger {
 
   /** Insert or replace RECORD (by id). */
   async put(record: LedgerRecord): Promise<void> {
+    // A writer must never commit a record records() would refuse: a
+    // malformed broadcast hash from an RPC node would otherwise turn one
+    // bad response into a ledger no later read or reservation can open.
+    if (!isLedgerRecord(record)) {
+      throw new Error("refusing to write a record that is not a ledger record");
+    }
     await this.locked(() => {
       const all = this.records();
       const at = all.findIndex((r) => r.id === record.id);
@@ -122,6 +128,9 @@ export class SpendLedger {
     return this.locked(() => {
       const all = this.records();
       const record = decide(all);
+      if (!isLedgerRecord(record)) {
+        throw new Error("refusing to reserve a record that is not a ledger record");
+      }
       all.push(record);
       all.sort((a, b) => a.createdAtMs - b.createdAtMs);
       this.write(all);
@@ -140,6 +149,12 @@ export class SpendLedger {
  * and must not send again. The record stays `pending`, which keeps counting against the caps.
  */
 export async function recordBroadcast(ledger: SpendLedger, record: LedgerRecord, hash: string, updatedAtMs: number): Promise<boolean> {
+  // The hash comes from a configured RPC node, whose result adapters may
+  // hand through untyped: persisting a non-string hash would write a
+  // record records() then refuses, bricking the shared ledger. Keep the
+  // reserved record pending instead -- it still counts against the caps,
+  // so the spend stays accounted for without unvalidated metadata.
+  if (typeof hash !== "string" || hash.length === 0 || !Number.isFinite(updatedAtMs)) return false;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       await ledger.put({ ...record, status: "broadcast", transactionHash: hash, updatedAtMs });

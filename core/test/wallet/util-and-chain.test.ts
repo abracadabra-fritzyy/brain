@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { privateKeyToAccount } from "viem/accounts";
 import { signAndBroadcast } from "../../src/wallet/evm-chain.js";
-import { SpendLedger } from "../../src/wallet/ledger.js";
+import { recordBroadcast, SpendLedger } from "../../src/wallet/ledger.js";
 import type { EvmRpc } from "../../src/wallet/rpc.js";
 import { readJsonFile, withFileLock, writeFileAtomic } from "../../src/wallet/util.js";
 
@@ -61,6 +61,32 @@ describe("readJsonFile and the ledger readers", () => {
       expect(() => new SpendLedger(dir).records()).toThrow(/not a ledger record/);
       expect(readFileSync(file, "utf8")).toBe(text);
     }
+  });
+});
+
+describe("ledger writers", () => {
+  it("will not write a record the reader would refuse, and keeps a malformed broadcast hash pending", async () => {
+    const dir = tmp();
+    const file = join(dir, "spend-ledger.json");
+    const now = Date.now();
+    const good = {
+      id: "r1", quoteId: "q1", createdAtMs: now, updatedAtMs: now, origin: "interactive", originClass: "rpc",
+      policyApplied: true, chain: "base", assetSymbol: "USDC", toAddress: "0xabc", amountRaw: "900", status: "pending" as const,
+    };
+    const ledger = new SpendLedger(dir);
+    await ledger.put(good);
+    const before = readFileSync(file, "utf8");
+    // A broadcast hash an RPC node returned untyped must not be persisted:
+    // records() would refuse the whole ledger from then on.
+    await expect(ledger.put({ ...good, status: "broadcast", transactionHash: 42 as unknown as string }))
+      .rejects.toThrow(/not a ledger record/);
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(await recordBroadcast(ledger, good, 42 as unknown as string, now)).toBe(false);
+    expect(readFileSync(file, "utf8")).toBe(before);
+    // The reserved spend stays pending and readable, so it still counts.
+    expect(ledger.records()).toEqual([good]);
+    expect(await recordBroadcast(ledger, good, "0xhash", now)).toBe(true);
+    expect(ledger.records()[0]).toMatchObject({ status: "broadcast", transactionHash: "0xhash" });
   });
 });
 
