@@ -31,6 +31,11 @@ class ProviderErrorTest(unittest.TestCase):
             LIVE_402: "payment",
             "local-openai returned HTTP 401 (invalid_api_key)": "auth",
             "local-openai API key not set": "auth",
+            # A refused key in the provider's own words, with no HTTP code
+            # relayed, is the same lasting failure as a 401.
+            "model error: Incorrect API key provided: sk-...": "auth",
+            "model error: authentication_error: invalid x-api-key": "auth",
+            "model error: invalid x-api-key": "auth",
             "local-openai returned HTTP 429: rate limit reached": "rate_limit",
             "local-openai returned HTTP 502 Bad Gateway": "server",
             LIVE_CUT: "server",
@@ -73,3 +78,4 @@ class ProviderErrorTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

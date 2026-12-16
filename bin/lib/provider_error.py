@@ -36,7 +36,8 @@ import sys
 #: e.g. "model error: local-openai returned HTTP 402 (insufficient_allowance)".
 CLASSES = (
     ("payment", r"\b402\b|insufficient[_ ](?:allowance|credits?|balance|funds|quota)|payment required"),
-    ("auth", r"\b40[13]\b|invalid[_ ]api[_ ]key|api key not set|unauthori[sz]ed|forbidden|authentication failed"),
+    ("auth", r"\b40[13]\b|invalid[_ ]api[_ ]key|incorrect api key|invalid x-api-key"
+             r"|api key not set|unauthori[sz]ed|forbidden|authentication failed|authentication[_ ]error"),
     ("rate_limit", r"\b429\b|rate[_ -]?limit|too many requests"),
     ("timeout", r"timed out|timeout|deadline exceeded"),
     ("connection", r"connection (?:refused|reset|closed)|could not connect|failed to connect|unreachable"
@@ -69,3 +70,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
