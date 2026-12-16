@@ -173,6 +173,28 @@ describe("memory_learn, memory_items_list, memory_forget", () => {
     expect(JSON.parse(parts)).toMatchObject({ v: 3, learning_kind: "other", confidence: 0.8 });
   });
 
+  it("skips a malformed event instead of losing the listing and the recall with it", async () => {
+    expect(decodeEvent(null as never)).toBeUndefined();
+    expect(decodeEvent({ content: { text: "x" }, context: { labels: "tm:e:00:x" } } as never)).toBeUndefined();
+    const good = {
+      id: "e1",
+      content: { text: JSON.stringify({ v: 2, id: "old1", kind: "learning", text: "hello" }) },
+      context: { labels: [], observed_at: "2026-01-01T00:00:00Z" },
+    };
+    const { CortexClient } = await import("../../src/memory/cortex.js");
+    const client = new CortexClient({
+      endpoint: "https://cortex.example",
+      fetch: (async (input: URL | string) => {
+        const url = String(input);
+        if (url.includes("whoami")) return new Response(JSON.stringify({ caller: "a" }), { status: 200 });
+        if (url.includes("v1/events")) return new Response(JSON.stringify({ items: [null, "junk", good], has_more: false }), { status: 200 });
+        return new Response(JSON.stringify({ layers: { events: [null, good] } }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect((await client.listLearnings({ limit: 10 })).items.map((i) => i.text)).toEqual(["hello"]);
+    expect(await client.recall("q", 100)).toEqual(["hello"]);
+  });
+
   it("lists newest first, deduped, after a time, and pages with a cursor that never skips or repeats", async () => {
     await configure();
     const t0 = new Date("2026-11-20T00:00:00Z");

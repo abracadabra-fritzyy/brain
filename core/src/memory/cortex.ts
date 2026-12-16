@@ -108,7 +108,11 @@ function slices(text: string, max: number): string[] {
 
 /** The text of a stored event: its v3 envelope's own text, or a v2 envelope's. */
 export function decodeEvent(event: RawEvent): { id: string; text: string; observedAt: string; kind: string } | undefined {
-  const labels = event.context?.labels ?? [];
+  // The event came off the wire: one malformed entry is no learning, not a crash that takes the listing,
+  // a forget, or a recall down with it.
+  if (!event || typeof event !== "object" || Array.isArray(event)) return undefined;
+  const rawLabels = event.context?.labels;
+  const labels = Array.isArray(rawLabels) ? rawLabels.filter((l): l is string => typeof l === "string") : [];
   const parts = labels
     .map((l) => /^tm:e:(\d{2}):(.*)$/s.exec(l))
     .filter((m): m is RegExpExecArray => m !== null)
@@ -119,13 +123,13 @@ export function decodeEvent(event: RawEvent): { id: string; text: string; observ
   if (parts.length > 0 && parts.every((p, i) => p.n === i)) {
     try {
       envelope = JSON.parse(parts.map((p) => p.slice).join("")) as Record<string, unknown>;
-      text = event.content?.text ?? "";
+      text = typeof event.content?.text === "string" ? event.content.text : "";
     } catch {
       envelope = undefined;
     }
   }
   if (!envelope) {
-    let raw = event.content?.text ?? "";
+    let raw = typeof event.content?.text === "string" ? event.content.text : "";
     for (const candidate of [raw, raw.replace(/^\[[a-z]+\]\s/, "")]) {
       try {
         const parsed = JSON.parse(candidate) as Record<string, unknown>;
@@ -141,7 +145,7 @@ export function decodeEvent(event: RawEvent): { id: string; text: string; observ
   }
   if (!envelope || typeof envelope.id !== "string") return undefined;
   const meta = (envelope.meta ?? {}) as { observed_at?: unknown };
-  const observed = typeof meta.observed_at === "string" ? meta.observed_at : (event.context?.observed_at ?? "");
+  const observed = typeof meta.observed_at === "string" ? meta.observed_at : typeof event.context?.observed_at === "string" ? event.context.observed_at : "";
   return { id: envelope.id, text: text ?? "", observedAt: observed, kind: String(envelope.kind ?? "") };
 }
 
@@ -268,7 +272,8 @@ export class CortexClient {
     const page = (await this.call("GET", "v1/events", undefined, query)) as { items?: RawEvent[]; has_more?: boolean; next_cursor?: string };
     const next = typeof page.next_cursor === "string" ? page.next_cursor : undefined;
     if (next && next === cursor) throw new CortexError("the CortexDB listing does not advance");
-    return { items: Array.isArray(page.items) ? page.items : [], hasMore: page.has_more === true && next !== undefined, ...(next ? { next } : {}) };
+    const items = Array.isArray(page.items) ? page.items.filter((ev) => ev && typeof ev === "object" && !Array.isArray(ev)) : [];
+    return { items, hasMore: page.has_more === true && next !== undefined, ...(next ? { next } : {}) };
   }
 
   /** Learnings, newest first, deduped, written after `observedAfter` when given. The cursor is ours. */
@@ -377,9 +382,11 @@ export class CortexClient {
       budgets: { max_tokens: budgetTokens, per_layer_limits: { events: maxEvents } },
     })) as { layers?: { events?: RawEvent[] } };
     const out: string[] = [];
-    for (const ev of pack.layers?.events ?? []) {
+    const events = Array.isArray(pack.layers?.events) ? pack.layers.events : [];
+    for (const ev of events) {
+      if (!ev || typeof ev !== "object" || Array.isArray(ev)) continue;
       const d = decodeEvent(ev);
-      const text = d ? d.text : (ev.content?.text ?? "").replace(/^\[[a-z]+\]\s/, "");
+      const text = d ? d.text : (typeof ev.content?.text === "string" ? ev.content.text : "").replace(/^\[[a-z]+\]\s/, "");
       if (text.trim()) out.push(text.trim());
     }
     return out;
