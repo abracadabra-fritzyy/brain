@@ -105,7 +105,9 @@ def verify(root: Path) -> tuple[int, str, set[str]]:
                 or entry.get("prev") != prev or not DATE.fullmatch(str(entry.get("date")))):
             raise hand.Refused("the days chain does not verify", at=f"chain.jsonl:{number}")
         page = root / DAYS_DIR / f"{entry['date']}.md"
-        if not page.is_file() or page_hash(page.read_text(encoding="utf-8")) != entry.get("sha256"):
+        # The chain hashes the page's bytes, so read bytes: read_text would
+        # rewrite CRLF (or a lone CR) to LF and break a page that never moved.
+        if not page.is_file() or hashlib.sha256(page.read_bytes()).hexdigest() != entry.get("sha256"):
             raise hand.Refused("the days chain does not verify", at=f"{entry['date']}.md")
         seq, prev = entry["seq"], line_hash(line)
         dates.add(entry["date"])
@@ -208,3 +210,4 @@ def add(root: Path, live: bool, check_secrets: Callable[[str], None], repo: str 
         (root / HEAD).write_text(canonical({"seq": seq, "hash": prev}) + "\n", encoding="ascii")
     out["head"] = seq
     return out
+
