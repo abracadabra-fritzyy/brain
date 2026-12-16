@@ -146,10 +146,15 @@ class Gate:
                 status["code"] = message["status"]
             await send(message)
 
-        await self.app(scope, receive, watch)
-        task = _deleted_task(scope, status["code"])
-        if task and self.on_delete:
-            self.on_delete(task)
+        try:
+            await self.app(scope, receive, watch)
+        finally:
+            # The deletion already happened once upstream answered 200; a
+            # body-stream failure after that must not skip the staged-file
+            # cleanup, or the deleted task's copies leak until the sweep.
+            task = _deleted_task(scope, status["code"])
+            if task and self.on_delete:
+                self.on_delete(task)
 
 
 # --- files ----------------------------------------------------------------------------------

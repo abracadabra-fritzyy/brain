@@ -140,6 +140,24 @@ class GateTest(unittest.TestCase):
         # A refused deletion (still running) removes nothing.
         self.assertEqual(self.call("DELETE", f"/api/v1/tasks/{TASK}", status=409)[1], [])
 
+    def test_a_deleted_task_is_cleaned_up_even_if_the_body_breaks(self):
+        # Upstream answered 200 (the task is deleted) and then the body
+        # stream failed: the staged files still go, and the error still
+        # propagates.
+        deleted = []
+
+        async def app(scope, receive, send):
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            raise RuntimeError("body stream broke")
+
+        async def send(message):
+            pass
+
+        gate = policy.Gate(app, deleted.append)
+        with self.assertRaises(RuntimeError):
+            asyncio.run(gate({"type": "http", "method": "DELETE", "path": f"/api/v1/tasks/{TASK}"}, None, send))
+        self.assertEqual(deleted, [TASK])
+
     def test_other_scopes_pass(self):
         seen = []
 
