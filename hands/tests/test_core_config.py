@@ -424,6 +424,17 @@ class CoreConfigTest(unittest.TestCase):
             text = header + "\nx = 1\n[ab]\nw = 4\n"
             self.assertEqual(core_config.drop(text, "memory.recall"), "[ab]\nw = 4\n", header)
 
+    def test_a_header_spelling_inside_a_multiline_string_is_not_a_table(self):
+        text = ('[agent]\nnote = """\n[memory."recall"]\nexample\n"""\n'
+                "[other]\nx = 1\n")
+        self.assertEqual(core_config.drop(text, "memory.recall"), text)
+        self.assertEqual(core_config.drop(text, "agent"), "[other]\nx = 1\n")
+        lit = "[agent]\nnote = '''\n[memory]\n'''\n[memory]\ny = 2\n"
+        self.assertEqual(core_config.set_key(lit, "memory", "y", "3"),
+                         lit.replace("y = 2", "y = 3"))
+        nested = "x = [" + ", ".join('"a"' for _ in range(16)) + "],\n"
+        self.assertIsNone(core_config._HEADER.match(nested))
+
     def test_drop_leaves_a_quoted_dot_table_alone(self):
         text = '[memory."recall.x"]\nx = 1\n[ab]\nw = 4\n'
         self.assertEqual(core_config.drop(text, "memory.recall"), text)

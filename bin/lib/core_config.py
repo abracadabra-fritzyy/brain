@@ -39,8 +39,11 @@ from pathlib import Path
 SECTIONS = Path(__file__).resolve().parent / "core_sections"
 # A quoted key part may itself hold a `]` (`[memory."a]b"]`), so the
 # header body is a run of quoted strings and unquoted runs, not [^\]]+.
+# The unquoted run excludes both quote characters, so the alternatives are
+# disjoint: a nested-array line cannot be partitioned exponentially
+# many ways between quoted and unquoted runs.
 _HEADER = re.compile(
-    r"""^\s*\[\[?\s*((?:"(?:\\.|[^"\\])*"|'[^']*'|[^\]])+?)\s*\]\]?\s*(#.*)?$""")
+    r"""^\s*\[\[?\s*((?:"(?:\\.|[^"\\])*"|'[^']*'|[^\]"'])+?)\s*\]\]?\s*(#.*)?$""")
 
 
 def _parts(raw: str) -> tuple[str, ...]:
@@ -93,14 +96,41 @@ def _name(header: str) -> tuple[str, ...]:
     return _parts(match.group(1))
 
 
+
+def _real_headers(lines: list[str]) -> list[bool]:
+    """Which lines are table headers, ignoring header spellings inside a
+    multiline string: a note value may quote a header as text, and that
+    line is string content, not a table. Tracks basic and literal
+    multiline state across lines; a delimiter opened and closed on one
+    line opens nothing."""
+    real: list[bool] = []
+    state = ""
+    for line in lines:
+        if state:
+            real.append(False)
+            if state in line:
+                state = ""
+            continue
+        real.append(bool(_HEADER.match(line)))
+        for delim in (chr(34) * 3, chr(39) * 3):
+            at = line.find(delim)
+            if at >= 0 and delim not in line[at + 3:]:
+                # Only a value can open one: after an =, or in a value run.
+                if "=" in line[:at] or line.lstrip().startswith(("[", ",")):
+                    state = delim
+                break
+    return real
+
+
 def drop(text: str, name: str | tuple[str, ...]) -> str:
     """Removes table `name` and every table under it (`name.x`, `[[name.x]]`),
     each from its header line up to the next header."""
     wanted = _parts(name) if isinstance(name, str) else name
     out: list[str] = []
     skipping = False
-    for line in text.splitlines(keepends=True):
-        match = _HEADER.match(line)
+    lines = text.splitlines(keepends=True)
+    for line, is_header in zip(lines, _real_headers(lines)):
+        match = _HEADER.match(line) if is_header else None
         if match:
             table = _parts(match.group(1))
             skipping = table[:len(wanted)] == wanted
@@ -156,9 +186,10 @@ def set_key(text: str, table: str, key: str, value: str) -> str:
     replacing the key if it is there and adding it after the table's last
     line if not. A missing table is added at the end."""
     lines = text.splitlines(keepends=True)
+    headers = _real_headers(lines)
     start = None
     for i, line in enumerate(lines):
-        match = _HEADER.match(line)
+        match = _HEADER.match(line) if headers[i] else None
         if match and _parts(match.group(1)) == _parts(table) and not line.lstrip().startswith("[["):
             start = i
             break
@@ -167,7 +198,7 @@ def set_key(text: str, table: str, key: str, value: str) -> str:
         return (body + "\n\n" if body else "") + f"[{table}]\n{key} = {value}\n"
     end = len(lines)
     for i in range(start + 1, len(lines)):
-        if _HEADER.match(lines[i]):
+        if headers[i]:
             end = i
             break
     assign = re.compile(rf"^\s*{re.escape(key)}\s*=")
