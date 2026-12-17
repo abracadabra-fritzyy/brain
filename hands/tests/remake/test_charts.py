@@ -218,6 +218,22 @@ class FilterTest(Base):
         self.assertIsNone(views["chart:yt:aaaaaaaaaaa"])
         self.assertIsNone(views["chart:tt:1"])
         self.assertEqual(views["chart:yt:bbbbbbbbbbb"], 100)
+
+    def test_an_overlong_or_empty_t_duration_is_unknown_not_a_failed_provider(self):
+        # A 5000-digit component trips Python's int conversion limit, and
+        # "P1DT" names a time part with nothing in it: either used to fail
+        # or misread the whole provider read, losing every candidate
+        # beside it. A zero-padded real length still reads as itself.
+        self.youtube_items = [
+            item("aaaaaaaaaaa", duration="P" + "9" * 5000 + "D"),
+            item("bbbbbbbbbbb", duration="P1DT"),
+            item("ccccccccccc", duration="PT" + "0" * 5000 + "45S"),
+            item("ddddddddddd", views=100),
+        ]
+        got = self.top()
+        self.assertEqual(sorted(self.ids(got)), ["chart:yt:ccccccccccc", "chart:yt:ddddddddddd"])
+        seconds = {c["id"]: c["seconds"] for c in got["candidates"]}
+        self.assertEqual(seconds["chart:yt:ccccccccccc"], 45.0)
         self.assertEqual(views["chart:tt:2"], 200)
         self.assertEqual(got["unavailable"], [])
 

@@ -149,7 +149,19 @@ def _iso_duration(value: Any) -> float | None:
     found = _DURATION.fullmatch(value) if isinstance(value, str) else None
     if not found or not any(found.groups()):
         return 0.0 if value == "P0D" else None
-    days, hours, minutes, seconds = (int(g or 0) for g in found.groups())
+    if "T" in value and not any(found.groups()[1:]):
+        return None
+    # A component with more than nine significant digits is no video's
+    # length, and an over-long digit string trips int()'s conversion
+    # limit: either raised out of the provider read and lost every
+    # candidate beside it, as an over-long view count once did.
+    parts = []
+    for group in found.groups():
+        digits = (group or "0").lstrip("0") or "0"
+        if len(digits) > 9:
+            return None
+        parts.append(int(digits))
+    days, hours, minutes, seconds = parts
     return float(days * 86400 + hours * 3600 + minutes * 60 + seconds)
 
 
