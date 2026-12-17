@@ -73,6 +73,15 @@ class Outbox(unittest.TestCase):
         self.assertEqual([(r["name"], r["id"]) for r in got],
                          [("b-older.md", "out-1"), ("a-younger.md", "out-2")])
 
+    def test_a_same_mtime_batch_of_twelve_lists_in_id_order(self):
+        # Twelve notes first seen together share one `at`; the listing
+        # follows the numeric ids it assigned, not string order
+        # (out-1, out-10, out-11, out-12, out-2, ...).
+        for i in range(12):
+            self.write(f"n{i:02d}.md", T0 - 3 * DAY)
+        self.assertEqual([r["id"] for r in outbox.sync()],
+                         [f"out-{i}" for i in range(1, 13)])
+
     def test_an_operator_note_with_re_answers_it(self):
         self.write("gate.md", T0 - 3 * DAY)
         self.write("cap.md", T0 - 3 * DAY)

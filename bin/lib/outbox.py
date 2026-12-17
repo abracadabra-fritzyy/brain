@@ -120,7 +120,11 @@ def sync() -> list[dict[str, Any]]:
     if changed:
         _save(data)
     here = [{"name": n, **r} for n, r in notes.items() if not r.get("gone") and found is not None and n in found]
-    return sorted(here, key=lambda r: (float(r.get("at") or 0), r["id"]))
+    # Numeric id order, not string order: a batch of ten or more notes
+    # sharing one `at` lists out-1..out-12 in assignment order, where a
+    # string sort would run out-1, out-10, out-11, out-12, out-2, ...
+    return sorted(here, key=lambda r: (float(r.get("at") or 0),
+                                        int(r["id"].split("-")[1])))
 
 
 def answered_ids(text: str) -> list[str]:
