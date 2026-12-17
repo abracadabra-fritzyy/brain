@@ -37,6 +37,12 @@ class ProviderErrorTest(unittest.TestCase):
             "model error: authentication_error: invalid x-api-key": "auth",
             "model error: invalid x-api-key": "auth",
             "local-openai returned HTTP 429: rate limit reached": "rate_limit",
+            # An explicit passing status keeps its class even when the new
+            # refused-key wording rides along: the retry stays.
+            "local-openai returned HTTP 502: Incorrect API key provided": "server",
+            "local-openai returned HTTP 500: authentication_error": "server",
+            "local-openai returned HTTP 503: invalid x-api-key": "server",
+            "local-openai returned HTTP 429: Incorrect API key provided": "rate_limit",
             "local-openai returned HTTP 502 Bad Gateway": "server",
             LIVE_CUT: "server",
             LIVE_BARE: "server",

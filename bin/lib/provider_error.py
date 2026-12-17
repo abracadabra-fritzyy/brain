@@ -53,8 +53,24 @@ LASTING = ("payment", "auth")
 _COMPILED = tuple((name, re.compile(pattern, re.IGNORECASE)) for name, pattern in CLASSES)
 
 
+# The refused-key wordings read without an HTTP code (the auth class's
+# newest alternatives). They must not withdraw cron's retry from a failure
+# that also carries an explicit passing status: a 429/5xx is the provider
+# saying the failure may clear, whatever wording rides along.
+_NEW_AUTH_WORDING = re.compile(r"incorrect api key|invalid x-api-key|authentication[_ ]error", re.IGNORECASE)
+_OLD_LASTING = re.compile(
+    r"\b402\b|insufficient[_ ](?:allowance|credits?|balance|funds|quota)|payment required"
+    r"|\b40[13]\b|invalid[_ ]api[_ ]key|api key not set|unauthori[sz]ed|forbidden|authentication failed",
+    re.IGNORECASE)
+
+
 def classify(text: str) -> str | None:
     """The provider failure class of an error text, or None when it is not one."""
+    if _NEW_AUTH_WORDING.search(text) and not _OLD_LASTING.search(text):
+        if re.search(r"\b429\b", text):
+            return "rate_limit"
+        if re.search(r"\b5\d\d\b", text):
+            return "server"
     for name, pattern in _COMPILED:
         if pattern.search(text):
             return name
