@@ -218,6 +218,8 @@ class FilterTest(Base):
         self.assertIsNone(views["chart:yt:aaaaaaaaaaa"])
         self.assertIsNone(views["chart:tt:1"])
         self.assertEqual(views["chart:yt:bbbbbbbbbbb"], 100)
+        self.assertEqual(views["chart:tt:2"], 200)
+        self.assertEqual(got["unavailable"], [])
 
     def test_an_overlong_or_empty_t_duration_is_unknown_not_a_failed_provider(self):
         # A 5000-digit component trips Python's int conversion limit, and
@@ -234,7 +236,6 @@ class FilterTest(Base):
         self.assertEqual(sorted(self.ids(got)), ["chart:yt:ccccccccccc", "chart:yt:ddddddddddd"])
         seconds = {c["id"]: c["seconds"] for c in got["candidates"]}
         self.assertEqual(seconds["chart:yt:ccccccccccc"], 45.0)
-        self.assertEqual(views["chart:tt:2"], 200)
         self.assertEqual(got["unavailable"], [])
 
     def test_a_video_listed_twice_is_one_candidate(self):
