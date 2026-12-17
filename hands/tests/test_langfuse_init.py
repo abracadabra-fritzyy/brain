@@ -139,6 +139,24 @@ class LangfuseInitTest(unittest.TestCase):
                 self.assertEqual(backing.read_text(), "credentials\n")
                 self.assertTrue((self.secrets / final).is_symlink())
 
+    def test_retry_preserves_staging_symlink_to_final(self) -> None:
+        # A staging-pattern symlink pointing at a regular final is an
+        # operator reference, not a hard-link alias: -f/-ef follow the
+        # link, so cleanup must skip symlinks and leave the name (and
+        # the final it points at) untouched on a refused retry.
+        env_file = self.secrets / "langfuse.env"
+        otlp_file = self.secrets / "langfuse-otlp.env"
+        env_file.write_text("env\n")
+        otlp_file.write_text("otlp\n")
+        link = self.secrets / ".langfuse.env.keepme"
+        link.symlink_to(env_file)
+        result = self.run_init()
+        self.assertNotEqual(result.returncode, 0,
+                            result.stdout + result.stderr)
+        self.assertTrue(link.is_symlink(), "staging symlink to final removed")
+        self.assertEqual(env_file.read_text(), "env\n")
+        self.assertEqual(otlp_file.read_text(), "otlp\n")
+
     def test_script_is_executable(self) -> None:
         self.assertTrue(INIT.stat().st_mode & stat.S_IXUSR, 'script must keep its executable bit (100755)')
 

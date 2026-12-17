@@ -38,6 +38,10 @@ if [ -e "$env_file" ] || [ -L "$env_file" ] || [ -e "$otlp_file" ] || [ -L "$otl
   # alias cleanup still runs when both finals are regular files.
   if [ ! -L "$env_file" ] && [ ! -L "$otlp_file" ]; then
     for staging in "$secrets"/.langfuse.env.* "$secrets"/.langfuse-otlp.env.*; do
+      # A staging-pattern symlink is operator-owned: -f/-ef follow it,
+      # so a link to a regular final would pass both tests and be removed
+      # even though only hard-link aliases are initializer-owned.
+      [ ! -L "$staging" ] || continue
       [ -f "$staging" ] || continue
       if [ "$staging" -ef "$env_file" ] || [ "$staging" -ef "$otlp_file" ]; then
         rm -f "$staging"
