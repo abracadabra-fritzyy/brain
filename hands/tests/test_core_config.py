@@ -419,6 +419,15 @@ class CoreConfigTest(unittest.TestCase):
         (sections / "wallet.py").write_text('def tables(root):\n    return {"[wallet_policy]": "enabled = true\\n"}\n')
         self.assertEqual(core_config.collect(self.root, sections), {"[wallet_policy]": "enabled = true\n"})
 
+    def test_drop_recognises_quoted_and_spaced_headers(self):
+        for header in ('[memory."recall"]', "[ memory . 'recall' ]", '[memory."recall".deep]'):
+            text = header + "\nx = 1\n[ab]\nw = 4\n"
+            self.assertEqual(core_config.drop(text, "memory.recall"), "[ab]\nw = 4\n", header)
+
+    def test_drop_leaves_a_quoted_dot_table_alone(self):
+        text = '[memory."recall.x"]\nx = 1\n[ab]\nw = 4\n'
+        self.assertEqual(core_config.drop(text, "memory.recall"), text)
+
 
 if __name__ == "__main__":
     unittest.main()

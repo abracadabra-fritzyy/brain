@@ -31,6 +31,7 @@ runs just before this.
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import sys
 import tomllib
@@ -40,23 +41,64 @@ SECTIONS = Path(__file__).resolve().parent / "core_sections"
 _HEADER = re.compile(r"^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$")
 
 
-def _name(header: str) -> str:
+def _parts(raw: str) -> tuple[str, ...]:
+    """A dotted TOML key as its parts, however each part was spelled:
+    `[memory."recall"]`, `[ memory . 'recall' ]` and `[memory.recall]`
+    are the one table. A quoted part may itself hold a dot, so the parts
+    stay a tuple rather than being rejoined into an ambiguous string."""
+    parts: list[str] = []
+    current = ""
+    quote = ""
+    escaped = False
+    for char in raw:
+        if quote:
+            current += char
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote == '"':
+                escaped = True
+            elif char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+            current += char
+        elif char == ".":
+            parts.append(current.strip())
+            current = ""
+        else:
+            current += char
+    parts.append(current.strip())
+    out = []
+    for part in parts:
+        if len(part) >= 2 and part[0] == '"' and part[-1] == '"':
+            try:
+                part = json.loads(part)
+            except ValueError:
+                pass
+        elif len(part) >= 2 and part[0] == "'" and part[-1] == "'":
+            part = part[1:-1]
+        out.append(part)
+    return tuple(out)
+
+
+def _name(header: str) -> tuple[str, ...]:
     match = _HEADER.match(header)
     if not match:
         raise ValueError(f"not a table header: {header!r}")
-    return match.group(1)
+    return _parts(match.group(1))
 
 
-def drop(text: str, name: str) -> str:
+def drop(text: str, name: str | tuple[str, ...]) -> str:
     """Removes table `name` and every table under it (`name.x`, `[[name.x]]`),
     each from its header line up to the next header."""
+    wanted = _parts(name) if isinstance(name, str) else name
     out: list[str] = []
     skipping = False
     for line in text.splitlines(keepends=True):
         match = _HEADER.match(line)
         if match:
-            table = match.group(1).strip().strip('"')
-            skipping = table == name or table.startswith(name + ".")
+            table = _parts(match.group(1))
+            skipping = table[:len(wanted)] == wanted
         if not skipping:
             out.append(line)
     return "".join(out)
@@ -83,7 +125,7 @@ def collect(root: Path, sections: Path = SECTIONS) -> dict[str, str]:
         for header, body in module.tables(root).items():
             name = _name(header)
             if name in owner:
-                raise ValueError(f"[{name}] is claimed by both {owner[name]} and {path.name}")
+                raise ValueError(f"[{' . '.join(name)}] is claimed by both {owner[name]} and {path.name}")
             owner[name] = path.name
             owned[header] = body
     return owned
@@ -112,7 +154,7 @@ def set_key(text: str, table: str, key: str, value: str) -> str:
     start = None
     for i, line in enumerate(lines):
         match = _HEADER.match(line)
-        if match and match.group(1).strip().strip('"') == table and not line.lstrip().startswith("[["):
+        if match and _parts(match.group(1)) == _parts(table) and not line.lstrip().startswith("[["):
             start = i
             break
     if start is None:
