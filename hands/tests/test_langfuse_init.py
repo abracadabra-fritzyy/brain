@@ -67,5 +67,9 @@ class LangfuseInitTest(unittest.TestCase):
         self.assertNotEqual(again.returncode, 0)
 
 
+    def test_script_is_executable(self) -> None:
+        self.assertTrue(INIT.stat().st_mode & stat.S_IXUSR, 'script must keep its executable bit (100755)')
+
+
 if __name__ == "__main__":
     unittest.main()
