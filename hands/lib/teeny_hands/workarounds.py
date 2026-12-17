@@ -85,6 +85,11 @@ TOOLS = ("repo", "home", "tools")
 # matter; only the fence spelling differs, so the stand-in it names must
 # still be read instead of silently never being filed.
 _FRONT = re.compile(r"\A\ufeff?---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", re.S)
+# The same fence when the read may have stopped at MAX_BYTES short of the
+# real end of file: a closing fence at the very end of the prefix is not
+# a closing fence at end of file (the next bytes may continue the line,
+# "\n---not-a-fence"), so only a fence followed by a newline counts.
+_FRONT_CUT = re.compile(r"\A\ufeff?---\r?\n(.*?)\r?\n---\r?\n", re.S)
 _INDEX_NAME = re.compile(r"^\s*[-*]\s+`?([A-Za-z0-9][A-Za-z0-9._-]{0,63})/")
 
 
@@ -161,6 +166,16 @@ def _folders(fd: int) -> list[str]:
 
 def _text(fd: int, *path: str) -> str | None:
     """A plain file under FD, at most MAX_BYTES, as text; None otherwise."""
+    text, _eof = _text_eof(fd, *path)
+    return text
+
+
+def _text_eof(fd: int, *path: str) -> tuple[str | None, bool]:
+    """_text, plus whether the read reached the real end of the file.
+
+    One byte past MAX_BYTES is read to tell a file that ends exactly at
+    the limit from one the limit cut short; the text itself is still at
+    most MAX_BYTES."""
     folder = os.dup(fd)
     try:
         for step in path[:-1]:
@@ -170,12 +185,13 @@ def _text(fd: int, *path: str) -> str | None:
         f = os.open(path[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
         try:
             if not stat.S_ISREG(os.fstat(f).st_mode):
-                return None
-            return os.read(f, MAX_BYTES).decode("utf-8", "replace")
+                return None, False
+            raw = os.read(f, MAX_BYTES + 1)
+            return raw[:MAX_BYTES].decode("utf-8", "replace"), len(raw) <= MAX_BYTES
         finally:
             os.close(f)
     except OSError:
-        return None
+        return None, False
     finally:
         os.close(folder)
 
@@ -205,7 +221,8 @@ def scan() -> list[StandIn]:
                 if got:
                     found.append(got)
             for name in present:
-                front = _FRONT.match(_text(skills, name, "SKILL.md") or "")
+                text, eof = _text_eof(skills, name, "SKILL.md")
+                front = (_FRONT if eof else _FRONT_CUT).match(text or "")
                 got = parse(front[1], "skill", name) if front else None
                 if got:
                     found.append(got)

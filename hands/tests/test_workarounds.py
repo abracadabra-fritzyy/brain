@@ -116,6 +116,23 @@ class ScanTest(Scratch):
             ("skill", "crlf-wrap", "guard:check:links"),
         ])
 
+    def test_a_fence_cut_at_the_read_limit_is_not_a_closing_fence(self):
+        # The read stops at MAX_BYTES: an unclosed fence whose line is
+        # cut there ("\n---not-a-fence" across the boundary) leaves a
+        # prefix ending in "\n---", which is not a closing fence at end
+        # of file, so the stand-in inside must not be filed. A closing
+        # fence at the real end of a complete file still counts.
+        head = "---\nname: cut-wrap\nstands_in_for: guard check links\n"
+        pad = "x" * (workarounds.MAX_BYTES - len(head) - len("\n---"))
+        cut = self.skills / "cut-wrap"
+        cut.mkdir()
+        (cut / "SKILL.md").write_text(head + pad + "\n---not-a-fence\n")
+        eof = self.skills / "eof-wrap"
+        eof.mkdir()
+        (eof / "SKILL.md").write_text(
+            "---\nname: eof-wrap\nstands_in_for: mail send contacts\n---")
+        self.assertEqual(self.found(), [("skill", "eof-wrap", "mail:send:contacts")])
+
     def test_it_never_follows_a_link_and_never_makes_a_folder(self):
         outside = self.root / "outside"
         outside.mkdir()

@@ -1869,6 +1869,29 @@ Code: `teeny_hands/firsts/`.
 The `milestone` playbook (`output = "hand:firsts announce"`, `hands/firsts
 due` as its required input) is its caller; its cron job ships off.
 
+## `workarounds`: a workaround never counts as the fix
+
+`teeny_hands.workarounds` (no executable of its own; the broker runs it)
+reads the stand-ins the mind's skills and home tools name — a
+`stands_in_for: <hand> <verb> <rule>` line in a skill's `SKILL.md` front
+matter or its `skills/INDEX.md` line, or the same line as a home tool's
+`config.json` value — and files each as an ask in the one ledger
+(`requests`, source `workaround`), waiting on a person. Only a merged
+change to the hand it names closes the ask; the mind cannot close it by
+its word, and a workaround that names nothing is just a workaround. At
+most `MIND_WORKAROUNDS_PER_DAY` new asks are filed a UTC day (default 2,
+at most 6, 0 holds them all); the two seeds (`id-gate`,
+`dispatch-block`) never count. Reads never follow a link and never make
+a folder.
+
+A skill's front matter is the fence at the very start of `SKILL.md`: an
+optional UTF-8 BOM, then `---`, the front-matter lines, and a closing
+`---`, with LF or CRLF line endings; the closing fence may sit at end of
+file with no final newline. The read is bounded at 64 KiB, and a closing
+fence is only read as end-of-file when the read reached the real end of
+the file: a fence line cut at the read limit (`\n---not-a-fence` across
+the boundary) is unclosed front matter and names nothing.
+
 ## `requests`: what people asked Teeny to build
 
 This hand keeps one list of build requests from every channel
