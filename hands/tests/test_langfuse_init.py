@@ -1,0 +1,71 @@
+"""deploy/langfuse/init.sh mints the Langfuse secrets once, as a pair.
+
+It promises never to overwrite either file. A dangling symlink named
+langfuse.env is not "nothing there": the old `-e` test missed it and the
+secrets were written through the link, outside secrets/. And a failure
+between the two writes left half the pair behind, which the same refusal
+then kept forever. The script now refuses links too, mints into temporary
+files, and links both into place (rolling the first back if the second
+cannot land).
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+INIT = ROOT / "deploy" / "langfuse" / "init.sh"
+BASH = shutil.which("bash")
+
+
+@unittest.skipIf(BASH is None, "bash is required")
+class LangfuseInitTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        script_dir = self.root / "deploy" / "langfuse"
+        script_dir.mkdir(parents=True)
+        self.script = script_dir / "init.sh"
+        shutil.copyfile(INIT, self.script)
+        self.secrets = self.root / "secrets"
+        self.secrets.mkdir()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def run_init(self) -> subprocess.CompletedProcess:
+        env = dict(os.environ, TEENY_SECRETS=str(self.secrets))
+        return subprocess.run([BASH, str(self.script)], capture_output=True,
+                              text=True, env=env)
+
+    def test_a_dangling_link_is_refused_not_written_through(self) -> None:
+        outside = self.root / "outside.env"
+        (self.secrets / "langfuse.env").symlink_to(outside)
+        result = self.run_init()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(outside.exists(), "secrets were minted through the link")
+        self.assertFalse((self.secrets / "langfuse-otlp.env").exists())
+
+    def test_both_files_land_together_at_mode_600(self) -> None:
+        result = self.run_init()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name in ("langfuse.env", "langfuse-otlp.env"):
+            path = self.secrets / name
+            self.assertTrue(path.is_file(), name)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, name)
+        # No temporary minting files are left behind.
+        self.assertEqual(sorted(p.name for p in self.secrets.iterdir()),
+                         ["langfuse-otlp.env", "langfuse.env"])
+        # And a second run still refuses to overwrite the pair.
+        again = self.run_init()
+        self.assertNotEqual(again.returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

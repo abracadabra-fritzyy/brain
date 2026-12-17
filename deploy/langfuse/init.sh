@@ -21,7 +21,10 @@ env_file="$secrets/langfuse.env"
 otlp_file="$secrets/langfuse-otlp.env"
 
 [ -d "$secrets" ] || { echo "no $secrets directory" >&2; exit 1; }
-if [ -e "$env_file" ] || [ -e "$otlp_file" ]; then
+# -L as well as -e: a dangling link is not "nothing there" -- writing to it
+# would mint the secrets at the link's target, outside secrets/, instead of
+# refusing like an existing file does.
+if [ -e "$env_file" ] || [ -L "$env_file" ] || [ -e "$otlp_file" ] || [ -L "$otlp_file" ]; then
   echo "$env_file or $otlp_file already exists; leaving both alone" >&2
   exit 1
 fi
@@ -34,7 +37,14 @@ minio_password="$(hex 24)"
 user_email="teeny@langfuse.local"
 
 umask 077
-cat >"$env_file" <<EOF
+# Mint into temporary files in secrets/ first, then link both into place:
+# a failure partway (or a file appearing meanwhile) must not leave half the
+# pair behind, which the refusal above would then keep forever. ln refuses
+# to replace an existing destination, so linking cannot overwrite either.
+env_tmp="$(mktemp "$secrets/.langfuse.env.XXXXXX")"
+otlp_tmp="$(mktemp "$secrets/.langfuse-otlp.env.XXXXXX")"
+trap 'rm -f "$env_tmp" "$otlp_tmp"' EXIT
+cat >"$env_tmp" <<EOF
 # The private Langfuse (deploy/langfuse/README.md). Minted by deploy/langfuse/init.sh.
 POSTGRES_USER=langfuse
 POSTGRES_PASSWORD=$pg_password
@@ -62,8 +72,14 @@ LANGFUSE_INIT_USER_EMAIL=$user_email
 LANGFUSE_INIT_USER_NAME=Teeny
 LANGFUSE_INIT_USER_PASSWORD=$(hex 16)
 EOF
-printf 'LANGFUSE_OTLP_AUTH=%s\n' "$(printf '%s:%s' "$public_key" "$secret_key" | base64 -w0)" >"$otlp_file"
-chmod 600 "$env_file" "$otlp_file"
+printf 'LANGFUSE_OTLP_AUTH=%s\n' "$(printf '%s:%s' "$public_key" "$secret_key" | base64 -w0)" >"$otlp_tmp"
+chmod 600 "$env_tmp" "$otlp_tmp"
+ln "$env_tmp" "$env_file"
+if ! ln "$otlp_tmp" "$otlp_file"; then
+  rm -f "$env_file"
+  echo "could not write $otlp_file; leaving neither file behind" >&2
+  exit 1
+fi
 
 echo "wrote $env_file and $otlp_file"
 echo "sign in as $user_email; the password is LANGFUSE_INIT_USER_PASSWORD in $env_file"
