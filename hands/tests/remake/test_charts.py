@@ -237,6 +237,12 @@ class FilterTest(Base):
         seconds = {c["id"]: c["seconds"] for c in got["candidates"]}
         self.assertEqual(seconds["chart:yt:ccccccccccc"], 45.0)
         self.assertEqual(got["unavailable"], [])
+        # The parser itself, not just the chart filter after it: an empty
+        # time part and a ten-significant-digit component are unknown,
+        # while nine significant digits still parse.
+        self.assertIsNone(charts._iso_duration("P1DT"))
+        self.assertIsNone(charts._iso_duration("P1234567890D"))
+        self.assertEqual(charts._iso_duration("P123456789D"), 123456789 * 86400.0)
 
     def test_a_video_listed_twice_is_one_candidate(self):
         self.ingest.lists[TT.format("alice")] = [entry("1", views=5), entry("1", views=9)]
