@@ -18,7 +18,13 @@ export function FollowPill() {
     const check = () => setShown(window.scrollY > window.innerHeight * 0.6)
     check()
     window.addEventListener("scroll", check, { passive: true })
-    return () => window.removeEventListener("scroll", check)
+    // The threshold is a fraction of the viewport height, so a resize
+    // (rotation, a taller/shorter window) can cross it with no scroll.
+    window.addEventListener("resize", check)
+    return () => {
+      window.removeEventListener("scroll", check)
+      window.removeEventListener("resize", check)
+    }
   }, [])
   return (
     <a
