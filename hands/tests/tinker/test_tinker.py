@@ -426,6 +426,11 @@ class DraftTest(Scratch):
         said = '[{"i": 2, "hook": 9}, {"i": 1, "hook": 3}]'
         with mock.patch.object(jobs, "complete", return_value=said):
             self.assertEqual(jobs.judge(["meh opener here", "my fans moaned at a benchmark"]), [3.0, 9.0])
+        # A number that names nothing (null here) falls back to the
+        # score's own position instead of dropping its hook.
+        said = '[{"i": null, "hook": 9}, {"i": 2, "hook": 3}]'
+        with mock.patch.object(jobs, "complete", return_value=said):
+            self.assertEqual(jobs.judge(["meh opener here", "my fans moaned at a benchmark"]), [9.0, 3.0])
 
     def test_a_judge_without_scores_keeps_the_drafts(self):
         self.finished()

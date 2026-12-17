@@ -668,6 +668,9 @@ def judge(texts: list[str], rubric: str = JUDGE) -> list[float | None]:
         # that position. A score with no usable number falls back to its
         # position, as replies without `i` always read.
         named = item.get("i", k + 1)
+        if not (isinstance(named, int) and not isinstance(named, bool)
+                and 1 <= named <= len(texts)):
+            named = k + 1
         hook = item.get("hook")
         if (isinstance(named, int) and not isinstance(named, bool) and 1 <= named <= len(texts)
                 and isinstance(hook, (int, float)) and not isinstance(hook, bool) and 0 <= hook <= 10):
