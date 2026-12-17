@@ -100,6 +100,22 @@ class ScanTest(Scratch):
             ("tool", "x-wrap", "x:post:spacing"),
         ])
 
+    def test_a_skill_saved_with_crlf_or_a_bom_still_names_its_stand_in(self):
+        # The same front matter, saved the way a Windows editor saves it:
+        # CRLF line endings, with or without a BOM. The stand-in is named
+        # either way, so the ask must not silently never be filed.
+        for name, text in (
+            ("crlf-wrap", "---\r\nname: crlf-wrap\r\nstands_in_for: guard check links\r\n---\r\nbody\r\n"),
+            ("bom-wrap", "\ufeff---\nname: bom-wrap\nstands_in_for: mail send contacts\n---\nbody\n"),
+        ):
+            folder = self.skills / name
+            folder.mkdir()
+            (folder / "SKILL.md").write_bytes(text.encode("utf-8"))
+        self.assertEqual(self.found(), [
+            ("skill", "bom-wrap", "mail:send:contacts"),
+            ("skill", "crlf-wrap", "guard:check:links"),
+        ])
+
     def test_it_never_follows_a_link_and_never_makes_a_folder(self):
         outside = self.root / "outside"
         outside.mkdir()

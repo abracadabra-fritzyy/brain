@@ -81,7 +81,10 @@ MAX_BYTES = 64 * 1024
 WHY_CHARS = 300
 SKILLS = ("skills",)
 TOOLS = ("repo", "home", "tools")
-_FRONT = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+# A SKILL.md saved with CRLF line endings (or a BOM) is the same front
+# matter; only the fence spelling differs, so the stand-in it names must
+# still be read instead of silently never being filed.
+_FRONT = re.compile(r"\A\ufeff?---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", re.S)
 _INDEX_NAME = re.compile(r"^\s*[-*]\s+`?([A-Za-z0-9][A-Za-z0-9._-]{0,63})/")
 
 
