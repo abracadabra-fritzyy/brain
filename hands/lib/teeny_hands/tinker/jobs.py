@@ -660,10 +660,18 @@ def judge(texts: list[str], rubric: str = JUDGE) -> list[float | None]:
     except json.JSONDecodeError:
         scores = []
     out: list[float | None] = [None] * len(texts)
-    for k, item in enumerate(scores[:len(texts)]):
-        hook = item.get("hook") if isinstance(item, dict) else None
-        if isinstance(hook, (int, float)) and not isinstance(hook, bool) and 0 <= hook <= 10:
-            out[k] = float(hook)
+    for k, item in enumerate(scores):
+        if not isinstance(item, dict):
+            continue
+        # The judge names each text by its number (`i`); a reply that lists
+        # them out of order still scores the text it names, not the one in
+        # that position. A score with no usable number falls back to its
+        # position, as replies without `i` always read.
+        named = item.get("i", k + 1)
+        hook = item.get("hook")
+        if (isinstance(named, int) and not isinstance(named, bool) and 1 <= named <= len(texts)
+                and isinstance(hook, (int, float)) and not isinstance(hook, bool) and 0 <= hook <= 10):
+            out[named - 1] = float(hook)
     return out
 
 

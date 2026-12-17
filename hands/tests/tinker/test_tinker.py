@@ -419,6 +419,14 @@ class DraftTest(Scratch):
         judged = fake.judged[0]
         self.assertEqual((judged["model"], judged["reasoning_effort"], judged["temperature"]), (jobs.FREE_BASE, "none", 0.0))
 
+    def test_the_judge_scores_the_text_each_number_names(self):
+        # The judge may list its scores out of order; `i` says which text
+        # each hook belongs to, so the second text's 9 must not land on
+        # the first.
+        said = '[{"i": 2, "hook": 9}, {"i": 1, "hook": 3}]'
+        with mock.patch.object(jobs, "complete", return_value=said):
+            self.assertEqual(jobs.judge(["meh opener here", "my fans moaned at a benchmark"]), [3.0, 9.0])
+
     def test_a_judge_without_scores_keeps_the_drafts(self):
         self.finished()
         with mock.patch.object(jobs, "judge", side_effect=hand.HandError("down")):
