@@ -64,6 +64,15 @@ class Outbox(unittest.TestCase):
         # A note older than the ledger keeps its own age.
         self.assertEqual(outbox.sync()[0]["at"], T0 - 3 * DAY)
 
+    def test_ids_follow_written_order_not_filename_order(self):
+        # Both first seen in one sync, as notes older than the ledger are:
+        # the older note takes the first id even though its name sorts last.
+        self.write("b-older.md", T0 - 3 * DAY)
+        self.write("a-younger.md", T0 - DAY)
+        got = outbox.sync()
+        self.assertEqual([(r["name"], r["id"]) for r in got],
+                         [("b-older.md", "out-1"), ("a-younger.md", "out-2")])
+
     def test_an_operator_note_with_re_answers_it(self):
         self.write("gate.md", T0 - 3 * DAY)
         self.write("cap.md", T0 - 3 * DAY)
@@ -132,3 +141,4 @@ class Outbox(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
