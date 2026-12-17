@@ -67,10 +67,14 @@ _OLD_LASTING = re.compile(
 def classify(text: str) -> str | None:
     """The provider failure class of an error text, or None when it is not one."""
     if _NEW_AUTH_WORDING.search(text) and not _OLD_LASTING.search(text):
-        if re.search(r"\b429\b", text):
-            return "rate_limit"
-        if re.search(r"\b5\d\d\b", text):
-            return "server"
+        # Only an explicit HTTP status context overrides the refused-key
+        # wording: a bare number riding in the key itself (sk-test-512,
+        # a -429 suffix) is not a status the provider returned.
+        status = re.search(
+            r"\bhttp(?:/\d(?:\.\d)?)?\s+(429|5\d\d)\b"
+            r"|\bstatus(?: code)?[:\s]+(429|5\d\d)\b", text, re.IGNORECASE)
+        if status:
+            return "rate_limit" if (status.group(1) or status.group(2)) == "429" else "server"
     for name, pattern in _COMPILED:
         if pattern.search(text):
             return name

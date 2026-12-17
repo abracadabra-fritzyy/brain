@@ -44,6 +44,11 @@ class ProviderErrorTest(unittest.TestCase):
             "local-openai returned HTTP 503: invalid x-api-key": "server",
             "local-openai returned HTTP 429: Incorrect API key provided": "rate_limit",
             "local-openai returned HTTP 502 Bad Gateway": "server",
+            # A bare number inside the refused key is not an HTTP status:
+            # no status context, so the lasting auth class stands.
+            "model error: Incorrect API key provided: sk-test-512": "auth",
+            "model error: Incorrect API key provided: sk-test-429": "auth",
+            "model error: status: 503 authentication_error": "server",
             LIVE_CUT: "server",
             LIVE_BARE: "server",
             LIVE_BARE + "\n": "server",
