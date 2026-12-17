@@ -427,6 +427,12 @@ class CoreConfigTest(unittest.TestCase):
     def test_drop_leaves_a_quoted_dot_table_alone(self):
         text = '[memory."recall.x"]\nx = 1\n[ab]\nw = 4\n'
         self.assertEqual(core_config.drop(text, "memory.recall"), text)
+        # A TOML \U escape spells the same part, and a quoted part may
+        # hold a `]` of its own: both are the owned table.
+        text = '[memory."\\U00000072ecall"]\nx = 1\n[ab]\nw = 4\n'
+        self.assertEqual(core_config.drop(text, "memory.recall"), "[ab]\nw = 4\n")
+        text = '[memory."a]b"]\nx = 1\n[ab]\nw = 4\n'
+        self.assertEqual(core_config.drop(text, ("memory", "a]b")), "[ab]\nw = 4\n")
 
 
 if __name__ == "__main__":

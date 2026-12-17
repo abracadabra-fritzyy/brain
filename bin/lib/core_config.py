@@ -31,14 +31,16 @@ runs just before this.
 from __future__ import annotations
 
 import importlib.util
-import json
 import re
 import sys
 import tomllib
 from pathlib import Path
 
 SECTIONS = Path(__file__).resolve().parent / "core_sections"
-_HEADER = re.compile(r"^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$")
+# A quoted key part may itself hold a `]` (`[memory."a]b"]`), so the
+# header body is a run of quoted strings and unquoted runs, not [^\]]+.
+_HEADER = re.compile(
+    r"""^\s*\[\[?\s*((?:"(?:\\.|[^"\\])*"|'[^']*'|[^\]])+?)\s*\]\]?\s*(#.*)?$""")
 
 
 def _parts(raw: str) -> tuple[str, ...]:
@@ -71,8 +73,11 @@ def _parts(raw: str) -> tuple[str, ...]:
     out = []
     for part in parts:
         if len(part) >= 2 and part[0] == '"' and part[-1] == '"':
+            # TOML basic strings are not JSON strings: the valid TOML
+            # escape \UXXXXXXXX (8 hex digits) is rejected by
+            # json.loads, so decode with TOML's own rules.
             try:
-                part = json.loads(part)
+                part = tomllib.loads(f"x = {part}")["x"]
             except ValueError:
                 pass
         elif len(part) >= 2 and part[0] == "'" and part[-1] == "'":
