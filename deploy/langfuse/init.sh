@@ -30,12 +30,20 @@ if [ -e "$env_file" ] || [ -L "$env_file" ] || [ -e "$otlp_file" ] || [ -L "$otl
   # pair. Remove a staging name only when it is the same file as a final
   # one (-ef), so credential bytes never linger under a second name and
   # an unrelated file is never touched.
-  for staging in "$secrets"/.langfuse.env.* "$secrets"/.langfuse-otlp.env.*; do
-    [ -f "$staging" ] || continue
-    if [ "$staging" -ef "$env_file" ] || [ "$staging" -ef "$otlp_file" ]; then
-      rm -f "$staging"
-    fi
-  done
+  # Skip the cleanup entirely when either final is a symlink: -ef follows
+  # the link, so a final pointing at a staging-pattern name would make its
+  # backing file look like an initializer-owned alias and delete the only
+  # copy of the credentials, leaving the link dangling. A symlinked final
+  # is refused untouched, exactly as before the alias cleanup existed;
+  # alias cleanup still runs when both finals are regular files.
+  if [ ! -L "$env_file" ] && [ ! -L "$otlp_file" ]; then
+    for staging in "$secrets"/.langfuse.env.* "$secrets"/.langfuse-otlp.env.*; do
+      [ -f "$staging" ] || continue
+      if [ "$staging" -ef "$env_file" ] || [ "$staging" -ef "$otlp_file" ]; then
+        rm -f "$staging"
+      fi
+    done
+  fi
   echo "$env_file or $otlp_file already exists; leaving both alone" >&2
   exit 1
 fi

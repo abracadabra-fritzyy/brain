@@ -117,6 +117,28 @@ class LangfuseInitTest(unittest.TestCase):
         self.assertEqual(env_file.read_text(), "POSTGRES_PASSWORD=x\n")
         self.assertEqual(otlp_file.read_text(), "LANGFUSE_OTLP_AUTH=y\n")
 
+    def test_retry_preserves_symlinked_final_targets(self) -> None:
+        # A final supplied through a symlink to a staging-pattern name is
+        # refused untouched: -ef follows the link, so alias cleanup must
+        # not delete the backing file and leave the link dangling. Both
+        # finals are covered, with the other final a regular file.
+        for final, other in (("langfuse.env", "langfuse-otlp.env"),
+                             ("langfuse-otlp.env", "langfuse.env")):
+            with self.subTest(final=final):
+                for path in self.secrets.iterdir():
+                    path.unlink()
+                backing = self.secrets / f".{final}.keepme"
+                backing.write_text("credentials\n")
+                (self.secrets / final).symlink_to(backing)
+                (self.secrets / other).write_text("other\n")
+                result = self.run_init()
+                self.assertNotEqual(result.returncode, 0,
+                                    result.stdout + result.stderr)
+                self.assertTrue(backing.exists(),
+                                f"backing file of symlinked {final} removed")
+                self.assertEqual(backing.read_text(), "credentials\n")
+                self.assertTrue((self.secrets / final).is_symlink())
+
     def test_script_is_executable(self) -> None:
         self.assertTrue(INIT.stat().st_mode & stat.S_IXUSR, 'script must keep its executable bit (100755)')
 
