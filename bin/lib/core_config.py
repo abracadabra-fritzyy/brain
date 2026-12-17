@@ -102,23 +102,46 @@ def _real_headers(lines: list[str]) -> list[bool]:
     multiline string: a note value may quote a header as text, and that
     line is string content, not a table. Tracks basic and literal
     multiline state across lines; a delimiter opened and closed on one
-    line opens nothing."""
+    line opens nothing. Delimiters inside a comment or an ordinary
+    quoted string open nothing either: a comment quoting a multiline
+    opening, or a literal holding three quote characters, is not a
+    string opening."""
     real: list[bool] = []
     state = ""
     for line in lines:
-        if state:
-            real.append(False)
-            if state in line:
-                state = ""
-            continue
-        real.append(bool(_HEADER.match(line)))
-        for delim in (chr(34) * 3, chr(39) * 3):
-            at = line.find(delim)
-            if at >= 0 and delim not in line[at + 3:]:
-                # Only a value can open one: after an =, or in a value run.
-                if "=" in line[:at] or line.lstrip().startswith(("[", ",")):
+        real.append(not state and bool(_HEADER.match(line)))
+        i = 0
+        while i < len(line):
+            if state:
+                at = line.find(state, i)
+                if at < 0:
+                    i = len(line)
+                else:
+                    i = at + len(state)
+                    state = ""
+                continue
+            char = line[i]
+            if char == "#":
+                break  # the rest of the line is a comment
+            if char in "\"'":
+                delim = char * 3
+                if line.startswith(delim, i):
                     state = delim
-                break
+                    i += 3
+                    continue
+                # An ordinary string: skip to its closing quote (basic
+                # strings escape theirs, literal strings cannot).
+                i += 1
+                while i < len(line):
+                    if char == '"' and line[i] == "\\":
+                        i += 2
+                        continue
+                    if line[i] == char:
+                        i += 1
+                        break
+                    i += 1
+                continue
+            i += 1
     return real
 
 

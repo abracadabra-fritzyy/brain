@@ -435,6 +435,26 @@ class CoreConfigTest(unittest.TestCase):
         nested = "x = [" + ", ".join('"a"' for _ in range(16)) + "],\n"
         self.assertIsNone(core_config._HEADER.match(nested))
 
+    def test_a_delimiter_in_a_comment_or_ordinary_string_opens_nothing(self):
+        # A comment quoting a multiline opening is not a string: the
+        # tables after it are real, so replacing [context] keeps [agent].
+        text = ('[context] # example = """\n[agent]\n'
+                "max_tool_iterations = 7\n")
+        self.assertEqual(core_config.drop(text, "context"),
+                         "[agent]\nmax_tool_iterations = 7\n")
+        lit = "[context] # example = " + chr(39) * 3 + "\n[agent]\nx = 1\n"
+        self.assertEqual(core_config.drop(lit, "context"), "[agent]\nx = 1\n")
+        # An ordinary string holding the delimiter spelling, and a hash
+        # inside an ordinary string, likewise open/comment nothing.
+        text = "[agent]\nnote = '\"\"\"'\n[other]\nx = 1\n"
+        self.assertEqual(core_config.drop(text, "agent"), "[other]\nx = 1\n")
+        text = '[agent]\nnote = "a # b"\n[other]\nx = 1\n'
+        self.assertEqual(core_config.drop(text, "agent"), "[other]\nx = 1\n")
+        # A real multiline string still hides its header spellings.
+        text = '[agent]\nnote = """\n[other]\n"""\n[other]\nx = 1\n'
+        self.assertEqual(core_config.drop(text, "other"),
+                         '[agent]\nnote = """\n[other]\n"""\n')
+
     def test_drop_leaves_a_quoted_dot_table_alone(self):
         text = '[memory."recall.x"]\nx = 1\n[ab]\nw = 4\n'
         self.assertEqual(core_config.drop(text, "memory.recall"), text)
