@@ -40,7 +40,9 @@ umask 077
 # Mint into temporary files in secrets/ first, then link both into place:
 # a failure partway (or a file appearing meanwhile) must not leave half the
 # pair behind, which the refusal above would then keep forever. ln refuses
-# to replace an existing destination, so linking cannot overwrite either.
+# to replace an existing destination, so linking cannot overwrite either;
+# -T keeps a destination that became a directory (or a link to one) after the
+# refusal above from silently receiving the link inside it instead.
 env_tmp="$(mktemp "$secrets/.langfuse.env.XXXXXX")"
 otlp_tmp="$(mktemp "$secrets/.langfuse-otlp.env.XXXXXX")"
 trap 'rm -f "$env_tmp" "$otlp_tmp"' EXIT
@@ -74,8 +76,8 @@ LANGFUSE_INIT_USER_PASSWORD=$(hex 16)
 EOF
 printf 'LANGFUSE_OTLP_AUTH=%s\n' "$(printf '%s:%s' "$public_key" "$secret_key" | base64 -w0)" >"$otlp_tmp"
 chmod 600 "$env_tmp" "$otlp_tmp"
-ln "$env_tmp" "$env_file"
-if ! ln "$otlp_tmp" "$otlp_file"; then
+ln -T "$env_tmp" "$env_file"
+if ! ln -T "$otlp_tmp" "$otlp_file"; then
   rm -f "$env_file"
   echo "could not write $otlp_file; leaving neither file behind" >&2
   exit 1

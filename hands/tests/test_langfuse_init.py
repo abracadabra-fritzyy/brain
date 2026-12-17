@@ -67,6 +67,32 @@ class LangfuseInitTest(unittest.TestCase):
         self.assertNotEqual(again.returncode, 0)
 
 
+
+    def test_a_destination_that_becomes_a_directory_rolls_back(self) -> None:
+        # Race: the otlp destination appears as a directory after the
+        # refusal check but before linking. Plain `ln` would succeed by
+        # creating the link inside that directory and report success with
+        # only one of the pair in place; `ln -T` must fail and roll back.
+        shim = self.root / "shim"
+        shim.mkdir()
+        real_chmod = shutil.which("chmod")
+        (shim / "chmod").write_text(
+            "#!/bin/sh\n"
+            'mkdir -p "$TEENY_SECRETS/langfuse-otlp.env"\n'
+            f'exec {real_chmod} "$@"\n')
+        (shim / "chmod").chmod(0o755)
+        env = dict(os.environ, TEENY_SECRETS=str(self.secrets),
+                   PATH=f"{shim}:{os.environ['PATH']}")
+        result = subprocess.run([BASH, str(self.script)], capture_output=True,
+                                text=True, env=env)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.secrets / "langfuse.env").exists(),
+                         "first file was not rolled back")
+        otlp = self.secrets / "langfuse-otlp.env"
+        self.assertTrue(otlp.is_dir())
+        self.assertEqual(list(otlp.iterdir()), [],
+                         "link was created inside the destination directory")
+
     def test_script_is_executable(self) -> None:
         self.assertTrue(INIT.stat().st_mode & stat.S_IXUSR, 'script must keep its executable bit (100755)')
 
