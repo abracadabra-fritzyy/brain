@@ -25,6 +25,17 @@ otlp_file="$secrets/langfuse-otlp.env"
 # would mint the secrets at the link's target, outside secrets/, instead of
 # refusing like an existing file does.
 if [ -e "$env_file" ] || [ -L "$env_file" ] || [ -e "$otlp_file" ] || [ -L "$otlp_file" ]; then
+  # A run forcibly stopped after linking but before its EXIT trap ran
+  # leaves the hidden staging names as extra hard links to the minted
+  # pair. Remove a staging name only when it is the same file as a final
+  # one (-ef), so credential bytes never linger under a second name and
+  # an unrelated file is never touched.
+  for staging in "$secrets"/.langfuse.env.* "$secrets"/.langfuse-otlp.env.*; do
+    [ -f "$staging" ] || continue
+    if [ "$staging" -ef "$env_file" ] || [ "$staging" -ef "$otlp_file" ]; then
+      rm -f "$staging"
+    fi
+  done
   echo "$env_file or $otlp_file already exists; leaving both alone" >&2
   exit 1
 fi

@@ -93,6 +93,30 @@ class LangfuseInitTest(unittest.TestCase):
         self.assertEqual(list(otlp.iterdir()), [],
                          "link was created inside the destination directory")
 
+    def test_retry_removes_staging_aliases_of_the_minted_pair(self) -> None:
+        # A run forcibly stopped after linking both finals but before its
+        # EXIT trap leaves hidden staging names hard-linked to the pair;
+        # the retry must remove those aliases (same inode) while still
+        # refusing to overwrite, and must not touch an unrelated file
+        # that merely matches the staging pattern.
+        env_file = self.secrets / "langfuse.env"
+        otlp_file = self.secrets / "langfuse-otlp.env"
+        env_file.write_text("POSTGRES_PASSWORD=x\n")
+        otlp_file.write_text("LANGFUSE_OTLP_AUTH=y\n")
+        env_alias = self.secrets / ".langfuse.env.AbC123"
+        otlp_alias = self.secrets / ".langfuse-otlp.env.XyZ789"
+        os.link(env_file, env_alias)
+        os.link(otlp_file, otlp_alias)
+        unrelated = self.secrets / ".langfuse.env.keepme"
+        unrelated.write_text("not ours\n")
+        result = self.run_init()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(env_alias.exists(), "staging alias of langfuse.env left behind")
+        self.assertFalse(otlp_alias.exists(), "staging alias of langfuse-otlp.env left behind")
+        self.assertTrue(unrelated.exists(), "unrelated staging-pattern file removed")
+        self.assertEqual(env_file.read_text(), "POSTGRES_PASSWORD=x\n")
+        self.assertEqual(otlp_file.read_text(), "LANGFUSE_OTLP_AUTH=y\n")
+
     def test_script_is_executable(self) -> None:
         self.assertTrue(INIT.stat().st_mode & stat.S_IXUSR, 'script must keep its executable bit (100755)')
 
