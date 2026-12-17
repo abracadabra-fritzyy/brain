@@ -37,16 +37,32 @@ if [ -e "$env_file" ] || [ -L "$env_file" ] || [ -e "$otlp_file" ] || [ -L "$otl
   # is refused untouched, exactly as before the alias cleanup existed;
   # alias cleanup still runs when both finals are regular files.
   if [ ! -L "$env_file" ] && [ ! -L "$otlp_file" ]; then
-    for staging in "$secrets"/.langfuse.env.* "$secrets"/.langfuse-otlp.env.*; do
-      # A staging-pattern symlink is operator-owned: -f/-ef follow it,
-      # so a link to a regular final would pass both tests and be removed
-      # even though only hard-link aliases are initializer-owned.
-      [ ! -L "$staging" ] || continue
-      [ -f "$staging" ] || continue
-      if [ "$staging" -ef "$env_file" ] || [ "$staging" -ef "$otlp_file" ]; then
-        rm -f "$staging"
-      fi
+    # Same inode alone does not prove the initializer made the second
+    # name: after a normal finish an operator hard link matching the
+    # staging pattern is also -ef a final. A run killed after linking
+    # leaves the staging alias of BOTH finals (or of the one final it
+    # reached), so collect the matching-pattern aliases first and only
+    # remove them as that leftover set: both alias kinds when both
+    # finals exist, the single kind when only its final does. A lone
+    # staging-pattern hard link beside a complete pair is preserved.
+    # Staging-pattern symlinks stay operator-owned and are skipped.
+    env_aliases=()
+    otlp_aliases=()
+    for staging in "$secrets"/.langfuse.env.*; do
+      [ ! -L "$staging" ] && [ -f "$staging" ] && [ "$staging" -ef "$env_file" ] && env_aliases+=("$staging")
     done
+    for staging in "$secrets"/.langfuse-otlp.env.*; do
+      [ ! -L "$staging" ] && [ -f "$staging" ] && [ "$staging" -ef "$otlp_file" ] && otlp_aliases+=("$staging")
+    done
+    if [ -f "$env_file" ] && [ -f "$otlp_file" ]; then
+      if [ "${#env_aliases[@]}" -gt 0 ] && [ "${#otlp_aliases[@]}" -gt 0 ]; then
+        rm -f "${env_aliases[@]}" "${otlp_aliases[@]}"
+      fi
+    elif [ -f "$env_file" ]; then
+      [ "${#env_aliases[@]}" -eq 0 ] || rm -f "${env_aliases[@]}"
+    elif [ -f "$otlp_file" ]; then
+      [ "${#otlp_aliases[@]}" -eq 0 ] || rm -f "${otlp_aliases[@]}"
+    fi
   fi
   echo "$env_file or $otlp_file already exists; leaving both alone" >&2
   exit 1

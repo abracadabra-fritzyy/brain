@@ -157,6 +157,32 @@ class LangfuseInitTest(unittest.TestCase):
         self.assertEqual(env_file.read_text(), "env\n")
         self.assertEqual(otlp_file.read_text(), "otlp\n")
 
+    def test_retry_preserves_lone_staging_hard_link(self) -> None:
+        # Same inode does not prove the initializer made the second
+        # name: after a normal finish, an operator hard link matching
+        # the staging pattern is -ef a final too. A killed run leaves
+        # the staging aliases of both finals (covered above), so a lone
+        # staging-pattern hard link beside the complete pair must be
+        # preserved on a refused retry, for either final.
+        env_file = self.secrets / "langfuse.env"
+        otlp_file = self.secrets / "langfuse-otlp.env"
+        for final, other in ((env_file, otlp_file), (otlp_file, env_file)):
+            with self.subTest(final=final.name):
+                for path in self.secrets.iterdir():
+                    path.unlink()
+                final.write_text("final\n")
+                other.write_text("other\n")
+                keep = self.secrets / f".{final.name}.keepme"
+                os.link(final, keep)
+                result = self.run_init()
+                self.assertNotEqual(result.returncode, 0,
+                                    result.stdout + result.stderr)
+                self.assertTrue(keep.exists(),
+                                "lone staging-pattern hard link removed")
+                self.assertEqual(keep.read_text(), "final\n")
+                self.assertEqual(final.read_text(), "final\n")
+                self.assertEqual(other.read_text(), "other\n")
+
     def test_script_is_executable(self) -> None:
         self.assertTrue(INIT.stat().st_mode & stat.S_IXUSR, 'script must keep its executable bit (100755)')
 
